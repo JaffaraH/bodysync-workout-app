@@ -189,6 +189,27 @@ def inject_css():
         ("#0A0A14", "#D6BCFF", "rgba(168,85,247,.28)") if dark else ("#F6F3FF", "#7C3AED", "rgba(124,58,237,.12)")))
 
 
+RING_CSS = """<style>
+.bs-ring{width:230px;height:230px;border-radius:50%;margin:.4rem auto;display:grid;place-items:center;
+  background:conic-gradient(var(--c) var(--p),rgba(139,92,246,.16) 0)}
+.bs-ring .in{width:198px;height:198px;border-radius:50%;background:Canvas;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;text-align:center}
+.bs-ring .ph{font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:.85rem;color:var(--c)}
+.bs-ring .n{font-size:3.4rem;font-weight:800;letter-spacing:-.03em;line-height:1.05;font-variant-numeric:tabular-nums}
+.bs-ring .sm{font-size:.85rem;opacity:.75;padding:0 .6rem}
+.bs-ring.small{width:150px;height:150px;margin:.1rem auto}.bs-ring.small .in{width:126px;height:126px}.bs-ring.small .n{font-size:2.3rem}
+.bs-ring.small .sm{font-size:.75rem}
+</style>"""
+
+
+def ring(color, pct, top, big, lines=(), small=False):
+    """The one round timer: a ring that fills, a small caption on top, the big time, and up to two quiet lines under it.
+    Used for walks and intervals, held moves in workouts and held steps in skills, so a timer always looks the same."""
+    sub_lines = "".join(f"<div class='sm'>{html.escape(str(x))}</div>" for x in lines if x)
+    st.html(RING_CSS + f"<div class='bs-ring{' small' if small else ''}' style='--c:{color};--p:{max(0, min(100, pct)):.0f}%'>"
+            f"<div class='in'><div class='ph'>{html.escape(str(top))}</div><div class='n'>{html.escape(str(big))}</div>{sub_lines}</div></div>")
+
+
 def demo(path_or_url, max_h="46vh"):
     """A moving exercise demo. Use this, not st.image: st.image re-encodes animated WebP and keeps one frame."""
     if not path_or_url:

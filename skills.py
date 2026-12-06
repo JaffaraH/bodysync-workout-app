@@ -108,14 +108,15 @@ def _media(item, lad=None):
     return None
 
 
-def _show_media(m):
+def _show_media(m, max_h="46vh"):
+    """The step's moving demo (a GIF, a clip, or a still only when that is all there is, like a dead hang)."""
     if not m or not m[1]:
         return
     kind, val = m
     if kind == "url" and val.endswith(".mp4"):
         st.video(val.replace("app/static/", "static/"), loop=True, muted=True, autoplay=True)
     elif kind == "url":
-        ui.demo(val)
+        ui.demo(val, max_h=max_h)
     else:
         st.image(val, width="stretch")
 
@@ -492,8 +493,9 @@ def _hold_clock(target):
         secs = int(p.get("held") or 0)
         label = "Tap Start when you are in position." if not p.get("held") else "Your time. Adjust it below if needed."
     pct = min(100, int(100 * secs / max(1, target)))
-    st.html(f'<div class="sk-clock"><div class="n">{secs // 60}:{secs % 60:02d}</div><div class="l">target {target} s · {label}</div></div>'
-            f'<div class="sk-bar"><i style="width:{pct}%"></i></div>')
+    ui.ring("#16A34A" if secs >= target else "#7C3AED", pct, "Holding" if p.get("t0") else "Hold",
+            f"{secs // 60}:{secs % 60:02d}", [f"target {target} s"], small=True)
+    st.html(f'<div style="text-align:center;opacity:.75;font-size:.9rem">{html.escape(label)}</div>')
 
 
 def _start_clock():
@@ -532,21 +534,26 @@ def _rest_clock():
     st.html(f'<div class="sk-clock"><div class="n">{left // 60}:{left % 60:02d}</div><div class="l">Rest. Shake it out and breathe.</div></div>')
 
 
+def _how_to(item):
+    if item.get("how"):
+        st.caption(item["how"])
+    if demo_note(item):
+        st.caption(demo_note(item))
+
+
 def _item_screen(lad, item, label, set_no, key, on_done, args):
     """One set of one item: picture, name, target, timer (holds) or a big reps number, and a pinned Done."""
     p = st.session_state["skp"]
     left, right = st.columns([1, 1.25], vertical_alignment="top")
     with left:
-        _show_media(_media(item, lad))
+        _show_media(_media(item, lad), max_h="28vh" if item.get("kind") == "hold" else "46vh")
     with right:
         st.caption(label)
         st.html(f'<div class="sk-step">{html.escape(str(item["name"]))}</div>'
                 f'<div class="sk-target">Set <b>{set_no + 1}</b> of {item["sets"]}  ·  target <b>{item["target"]} {_unit(item)}</b>'
                 + (" per side" if item.get("per_side") else "") + "</div>")
-        if item.get("how"):
-            st.caption(item["how"])
-        if demo_note(item):
-            st.caption(demo_note(item))
+        if item.get("kind") != "hold":  # a hold keeps its how-to under the timer, so the picture and the clock fit together
+            _how_to(item)
     if key not in st.session_state:
         st.session_state[key] = int(item["target"])
     if item.get("kind") == "hold":
@@ -559,6 +566,7 @@ def _item_screen(lad, item, label, set_no, key, on_done, args):
                      disabled=not p.get("t0"))
         with st.container(key="bs-big"):
             st.number_input("Seconds held" + (" (each side)" if item.get("per_side") else ""), 0, 900, key=key, step=1)
+        _how_to(item)
     else:
         with st.container(key="bs-big"):
             st.number_input("Reps" + (" (each side)" if item.get("per_side") else ""), 0, 500, key=key, step=1)

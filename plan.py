@@ -39,9 +39,12 @@ GOALS = {  # id: (label, what it puts in your week, research ids whose "what to 
     "skill": ("Learn a skill", "Practise your skill, with strength days to back it up.", ["novice-total-body", "frequency-2x"]),
 }
 STRETCH_DAY = "cur:stretch-full"
-WALK_PICTURE = {"brisk": "Trail Running/Walking", "incline": "Walking, Treadmill"}  # library demos, so a walk is never blank
+WALK_PICTURE = {"brisk": "Trail Running/Walking", "incline": "Walking, Treadmill", "intervals": "Trail Running/Walking"}  # library demos, so a walk is never blank
 FROM_ONBOARDING = {GOALS[g][0]: g for g in GOALS}  # onboarding uses the same labels: "Build muscle" -> "muscle"
 WALKS = {
+    "intervals": ("Interval walk or run", "Build your own: walk 5, run 2, as many parts as you like. A beep counts down each change.",
+                  [("Warm up", "5 min, easy"), ("Your parts", "Walk, run, rest... in the order you set"),
+                   ("Cool down", "5 min, easy")]),
     "brisk": ("Brisk walk", "30 minutes at a pace where you can talk but not sing",
               [("Easy start", "5 min"), ("Brisk", "20 min, breathing harder but able to talk"), ("Easy finish", "5 min")]),
     "incline": ("Incline walk (12-3-30)", "30 minutes on a treadmill: 12% incline, 3 mph",

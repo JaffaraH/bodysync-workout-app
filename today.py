@@ -14,6 +14,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import cardio
 import celebration
 import formtips
 import plan as week_plan
@@ -124,6 +125,10 @@ def day_view(username, pages):
         if st.button("Do the full session instead", key="wk_not_light", type="tertiary"):
             st.session_state.pop("t_light", None)
             st.rerun()
+    opened, _ = ui.tap_row("cardio", "timer", "Interval timer", "Walk or run in rounds. A beep counts down each change.", icon=True)
+    if opened:  # cardio is its own thing: no list of moves, just the timer
+        st.session_state.update(t_phase="walk", t_walk="intervals")
+        ui.to_workout(pages)
     _curated_list()
 
 
@@ -268,31 +273,39 @@ def plan_view(username, pages):
             st.rerun()
         opts = week_plan.options(username)
         labels = dict(opts)
-        for d, name in enumerate(week_plan.DAYS):
-            k = f"wp_{d}"
+        for d in range(7):  # every day's choice lives in plain keys (wp_<d>, wp_then_<d>) so it survives while another day is open
+            k, tk = f"wp_{d}", f"wp_then_{d}"
             if k not in st.session_state:  # an unsaved draft first (back from editing a day), else the saved week
                 st.session_state[k] = (st.session_state.get("wp_draft") or {}).get(str(d)) or \
                     week_plan.get(username).get(str(d), week_plan.REST)
             if st.session_state[k] not in labels:  # a playlist just made from this day
                 opts, labels = week_plan.options(username), dict(week_plan.options(username))
-            st.selectbox(name, [o for o, _ in opts], format_func=lambda o: labels.get(o, "Rest"), key=k)
-            if st.session_state[k] != week_plan.REST:  # a second part for the same day: leg day, then a walk
-                tk = f"wp_then_{d}"
-                if tk not in st.session_state:
-                    st.session_state[tk] = (st.session_state.get("wp_then_draft") or session_data.settings(username).get(
-                        "week_then") or {}).get(str(d))
-                if st.session_state[tk] not in labels or st.session_state[tk] == st.session_state[k]:
-                    st.session_state[tk] = None
-                st.selectbox(f"Then, on {name}", week_plan.then_options(opts, st.session_state[k]),
-                             format_func=lambda o: labels.get(o, "Nothing else"), key=tk, index=None,
-                             placeholder="Then also: add a second part (a walk, a skill...)", label_visibility="collapsed")
-            got = week_plan.contents(username, st.session_state[k]) if st.session_state[k] != week_plan.REST else None
-            if got:  # plan it fully: see the moves, change them, keep it as your own version of this day
-                names, _, _ = got
-                c1, c2 = st.columns([3, 1.4], vertical_alignment="center")
-                c1.caption(", ".join(n.replace("Skill: ", "") for n in names[:4]) + ("..." if len(names) > 4 else ""))
-                if c2.button("See and edit", key=f"wp_edit_{d}", width="stretch"):
-                    _edit_day(username, pages, d, st.session_state[k])
+            if tk not in st.session_state:
+                st.session_state[tk] = (st.session_state.get("wp_then_draft") or session_data.settings(username).get(
+                    "week_then") or {}).get(str(d))
+            if st.session_state[tk] not in labels or st.session_state[tk] == st.session_state[k] or \
+                    st.session_state[k] == week_plan.REST:
+                st.session_state[tk] = None
+        _week_strip(username, labels)
+        d = _picked_day()
+        name = week_plan.DAYS[d]
+        k, tk = f"wp_{d}", f"wp_then_{d}"
+        st.session_state[f"wpw_{d}"] = st.session_state[k]  # the open day's boxes always start from what is kept
+        st.session_state[f"wpt_{d}"] = st.session_state[tk]
+        st.selectbox(name, [o for o, _ in opts], format_func=lambda o: labels.get(o, "Rest"), key=f"wpw_{d}",
+                     on_change=_keep_day, args=(d,))
+        if st.session_state[k] != week_plan.REST:  # a second part for the same day: leg day, then a walk
+            st.selectbox(f"Then, on {name}", week_plan.then_options(opts, st.session_state[k]),
+                         format_func=lambda o: labels.get(o, "Nothing else"), key=f"wpt_{d}", index=None,
+                         placeholder="Then also: add a second part (a walk, a skill...)", label_visibility="collapsed",
+                         on_change=_keep_day, args=(d,))
+        got = week_plan.contents(username, st.session_state[k]) if st.session_state[k] != week_plan.REST else None
+        if got:  # plan it fully: see the moves, change them, keep it as your own version of this day
+            names, _, _ = got
+            c1, c2 = st.columns([3, 1.4], vertical_alignment="center")
+            c1.caption(", ".join(n.replace("Skill: ", "") for n in names[:4]) + ("..." if len(names) > 4 else ""))
+            if c2.button("See and edit", key=f"wp_edit_{d}", width="stretch"):
+                _edit_day(username, pages, d, st.session_state[k])
         chosen = {str(d): st.session_state[f"wp_{d}"] for d in range(7)}
         skills = week_plan._active_skills(username)
         if skills:  # a skill practice on top of a workout day
@@ -376,6 +389,53 @@ def _week_dialog(username, pages, chosen, n):
         st.rerun()
 
 
+def _picked_day():
+    """The weekday open in the planner: what was tapped last, else today."""
+    from datetime import date
+
+    d = st.session_state.get("wp_pick")
+    if d is None:
+        d = st.session_state.get("wp_sel", date.today().weekday())
+    st.session_state["wp_sel"] = d
+    return d
+
+
+def _keep_day(d):
+    """A day's boxes changed: copy them into the kept choice (and drop a second part that no longer fits)."""
+    main = st.session_state.get(f"wpw_{d}") or week_plan.REST
+    then = st.session_state.get(f"wpt_{d}")
+    st.session_state[f"wp_{d}"] = main
+    st.session_state[f"wp_then_{d}"] = then if then and then != main and main != week_plan.REST else None
+
+
+def _week_strip(username, labels):
+    """The week at a glance: seven day cards with the workout's picture, then tap a day to change it."""
+    import html as _h
+    from datetime import date
+
+    today_i = date.today().weekday()
+    cards = []
+    for d in range(7):
+        key = st.session_state[f"wp_{d}"]
+        then = st.session_state[f"wp_then_{d}"]
+        pic = week_plan.mini(username, key) if key != week_plan.REST else None
+        text = "Rest" if key == week_plan.REST else week_plan.label(username, key)
+        if then:
+            text += " + " + week_plan.label(username, then).replace("Practise: ", "")
+        img = f'<img src="{_h.escape(pic)}" alt="">' if pic else f'<span class="z">{"" if key != week_plan.REST else "&ndash;"}</span>'
+        cards.append(f'<div class="c{" t" if d == today_i else ""}{" r" if key == week_plan.REST else ""}">'
+                     f'<b>{week_plan.DAYS[d][:3]}{" +" if then else ""}</b>{img}<i>{_h.escape(text)}</i></div>')
+    st.html("<style>.bs-ws{display:grid;grid-template-columns:repeat(7,1fr);gap:.3rem;margin:.2rem 0 .6rem}"
+            ".bs-ws .c{text-align:center;font-size:.7rem;border-radius:12px;padding:.35rem .1rem;background:rgba(139,92,246,.1);"
+            "min-width:0}.bs-ws .c.r{opacity:.55}.bs-ws .c.t b{color:var(--bs-accent-ink)}"
+            ".bs-ws img,.bs-ws .z{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;margin:.25rem 0;"
+            "background:rgba(139,92,246,.12)}.bs-ws .z{text-align:center;line-height:2.4}"
+            ".bs-ws i{display:block;font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 .1rem}</style>"
+            f'<div class="bs-ws">{"".join(cards)}</div>')
+    st.pills("Open a day", list(range(7)), key="wp_pick", label_visibility="collapsed",
+             format_func=lambda d: week_plan.DAYS[d][:3], default=st.session_state.get("wp_sel", today_i))
+
+
 def _edit_day(username, pages, day, key):
     """Open this day's workout in the playlist editor (same screen as New playlist). Saving makes it your own
     playlist, puts it on this day, and comes back to the planner."""
@@ -396,22 +456,152 @@ def _edit_day(username, pages, day, key):
     st.switch_page(pages["lifts"])
 
 
+BARS_CSS = """<style>
+.bs-next{text-align:center;margin:.1rem 0 .6rem;font-size:.95rem}.bs-next b{color:var(--c)}
+.bs-rounds{display:flex;flex-wrap:wrap;gap:.35rem;justify-content:center;margin:.3rem 0 .8rem}
+.bs-rounds i{font-style:normal;font-size:.78rem;font-weight:650;padding:.25rem .6rem;border-radius:999px;background:rgba(139,92,246,.12)}
+.bs-rounds i.easy{background:rgba(13,148,136,.14)}.bs-rounds i.hard{background:rgba(219,39,119,.14)}
+.bs-rounds i.done{opacity:.5;text-decoration:line-through}.bs-rounds i.now{background:var(--c);color:#fff;opacity:1;text-decoration:none}
+</style>"""
+
+
+def _tones_js(tones):
+    """Short tones made in the browser (no sound file). tones = [(hertz, seconds_long, seconds_from_now)], plus a buzz on phones."""
+    calls = ",".join(f"[{hz},{ln},{at}]" for hz, ln, at in tones)
+    return ("<script>(() => { try { const A = window.AudioContext || window.webkitAudioContext; const c = new A();"
+            f" [{calls}].forEach(([hz, ln, at]) => {{ const t = c.currentTime + at; const o = c.createOscillator(), g = c.createGain();"
+            ' o.type = "square"; o.frequency.value = hz; g.gain.setValueAtTime(0.0001, t);'
+            " g.gain.exponentialRampToValueAtTime(0.13, t + .01); g.gain.exponentialRampToValueAtTime(0.0001, t + ln);"
+            " o.connect(g).connect(c.destination); o.start(t); o.stop(t + ln + .02); });"
+            " navigator.vibrate && navigator.vibrate(40); } catch (e) {} })();</script>")
+
+
+def _count_js(left):
+    """'dun, dun, diin': a low beep for each of the last seconds, the last one a little higher. Scheduled all at once,
+    so a page tick that arrives late can never make a beep go missing."""
+    return _tones_js([(659 if k == 1 else 523, .16, left - k) for k in cardio.countdown_beeps(left)])
+
+
+CHANGE_BEEP = _tones_js([(1047, .5, 0), (1309, .5, .12)])  # the "diin" when the next part starts
+AWAKE_JS = """<script>try { navigator.wakeLock && navigator.wakeLock.request("screen"); } catch (e) {}</script>"""
+KIND_COLOR = {cardio.EASY: "#0D9488", cardio.HARD: "#DB2777", cardio.WARM: "#7C3AED", cardio.COOL: "#7C3AED"}
+
+
+def _elapsed(run):
+    return run["acc"] + (time.time() - run["t0"] if run["t0"] else 0)
+
+
 @st.fragment(run_every=1)
-def _walk_clock():
-    w = st.session_state.get("t_walk_run") or {}
-    secs = int(w.get("acc", 0) + (time.time() - w["t0"] if w.get("t0") else 0))
-    st.html(f"<div class='bs-rest'><div class='bs-rest-n'>{secs // 60}:{secs % 60:02d}</div>"
-            f"<div class='bs-rest-l'>{'Walking' if w.get('t0') else 'Paused' if secs else 'Ready when you are'}</div></div>")
+def _walk_clock(sound=True):
+    """The ring. Steady walks count up. Interval plans count each part down, say what comes next (and its pace), beep for
+    the last three seconds, 'diin' at each change, and show every part with the current one lit."""
+    run = st.session_state.get("t_walk_run") or {}
+    if not run:
+        return
+    secs = int(_elapsed(run))
+    plan, unit = run.get("plan"), run.get("unit", "")
+    if not plan:  # steady walk: a clock counting up
+        ui.ring("#7C3AED", min(100, secs % 3600 / 36), "Walking" if run["t0"] else "Paused" if secs else "Ready",
+                cardio.clock(secs), [run.get("steady")])
+        return
+    i, left, finished = cardio.where(plan, secs)
+    seg = plan[i]
+    color = KIND_COLOR.get(seg.kind, "#7C3AED")
+    if run["t0"]:
+        if run.get("seen") is not None and run["seen"] != i and sound:
+            st.html(CHANGE_BEEP, unsafe_allow_javascript=True, width=1)  # the "diin": the next part has begun
+        run["seen"] = i
+        if left <= 3 and not finished and run.get("beeped") != i and sound:
+            run["beeped"] = i
+            st.html(_count_js(left), unsafe_allow_javascript=True, width=1)
+    if finished and run["t0"]:  # all done: stop the clock so the minutes stay the plan's length
+        run["acc"], run["t0"] = float(cardio.total(plan)), None
+        ui.ping()
+        st.rerun(scope="app")
+    n_parts = len(cardio.work_parts(plan))
+    state = ("Nicely done." if finished else f"Part {seg.part} of {n_parts}" if seg.part
+             else "Easing in" if seg.kind == cardio.WARM else "Easing out")
+    pace = cardio.pace(seg, unit)
+    ui.ring(color, 100 * (1 - left / seg.secs) if seg.secs else 100, "Done" if finished else seg.name, cardio.clock(left),
+            [state, "" if finished else pace])
+    nxt = cardio.upcoming(plan, i)
+    if nxt and not finished:
+        npace = cardio.pace(nxt, unit)
+        st.html(BARS_CSS + f"<div class='bs-next' style='--c:{KIND_COLOR.get(nxt.kind, '#7C3AED')}'>Next: <b>{html.escape(nxt.name)}</b> "
+                f"for {cardio.clock(nxt.secs)}" + (f", {html.escape(npace)}" if npace else "") + "</div>")
+    done = cardio.parts_done(plan, secs)
+    chips = "".join(f"<i class='{s.kind} {'done' if s.part <= done else 'now' if s is seg and not finished else ''}'>"
+                    f"{html.escape(s.name)} {cardio.clock(s.secs)}</i>" for s in cardio.work_parts(plan))
+    st.html(BARS_CSS + f"<div class='bs-rounds' style='--c:{color}'>{chips}</div>")
+
+
+ROW_COLS = {"name": "What", "kind": "Easy or hard", "time": "How long", "speed": "Speed", "incline": "Incline %", "times": "Times"}
+
+
+def _rows_table(rows, key, unit):
+    """The plan as a table you can type into: one row per part, add or delete rows. Returns clean rows (dicts)."""
+    import pandas as pd
+
+    df = pd.DataFrame(rows or [], columns=list(ROW_COLS)).rename(columns=ROW_COLS)
+    df["Easy or hard"] = df["Easy or hard"].fillna("easy").astype(str).str.lower().map({"hard": "Hard"}).fillna("Easy")
+    df["How long"] = df["How long"].astype(str)
+    cfg = {"What": st.column_config.TextColumn("What", help="Walk, Run, Rest... any name", max_chars=24),
+           "Easy or hard": st.column_config.SelectboxColumn("Easy or hard", options=["Easy", "Hard"]),
+           "How long": st.column_config.TextColumn("How long", help="5 = 5 minutes, 2:30, or 20s"),
+           "Speed": st.column_config.NumberColumn(f"Speed ({unit})", min_value=0, max_value=30, step=0.1, format="%.1f"),
+           "Incline %": st.column_config.NumberColumn("Incline %", min_value=0, max_value=40, step=0.5, format="%.1f"),
+           "Times": st.column_config.NumberColumn("Times", min_value=1, max_value=cardio.MAX_TIMES, step=1, format="%d",
+                                                  help="Repeat this part")}
+    out = st.data_editor(df, key=key, num_rows="dynamic", hide_index=True, column_config=cfg, width="stretch")
+    inv = {v: k for k, v in ROW_COLS.items()}
+    res = []
+    for r in out.rename(columns=inv).to_dict("records"):
+        r = {k: (None if v != v else v) for k, v in r.items()}  # NaN -> None
+        r["kind"] = (r.get("kind") or "Easy").lower()
+        res.append(r)
+    return res
+
+
+def _plan_summary(plan, target):
+    planned, left = cardio.left_to_fill(target, plan)
+    txt = f"{len(cardio.work_parts(plan))} parts, {cardio.short(cardio.total(plan))} in all."
+    if left is not None:
+        txt += f" {abs(left):g} min {'left to fill' if left >= 0 else 'over your target'} of {target:g}."
+    return txt
+
+
+def _edit_ahead(run, unit):
+    """While walking: change the parts still to come (shorter runs when you get tired). The part you are in stays as it is."""
+    plan = run["plan"]
+    i, _, finished = cardio.where(plan, _elapsed(run))
+    if finished:
+        return
+    tail = [s for s in plan[i + 1:] if s.part]
+    if not tail:
+        return
+    with st.expander("Change what's coming"):
+        rows = [{"name": s.name, "kind": s.kind, "time": cardio.clock(s.secs), "speed": s.speed, "incline": s.incline, "times": 1}
+                for s in tail]
+        ver = run.setdefault("edit_ver", 0)
+        new = _rows_table(rows, f"cw_ahead_{i}_{ver}", unit)
+        if st.button("Use these", key="cw_ahead_go", width="stretch"):
+            cool = [s for s in plan[i + 1:] if s.kind == cardio.COOL]
+            fresh = [s for s in cardio.rows_to_plan(new, 0, 0)]
+            base = max([s.part for s in plan[:i + 1]] + [0])
+            fresh = [s._replace(part=base + n) for n, s in enumerate(fresh, 1)]
+            run["plan"] = plan[:i + 1] + fresh + cool
+            run["edit_ver"] = ver + 1
+            st.rerun()
 
 
 def walk_view(username, pages):
-    """A walk: a clock you can start and pause (or skip, if you walked without it), then minutes logged."""
+    """A walk or a run, two ways. Steady: a clock counting up. Intervals: build your own plan part by part (walk 5, run 2,
+    ...), with the speed and incline for each, a target length, saved plans, and changes while you go. The ring shows the
+    current part; a beep counts the last three seconds and 'diin' marks the change. Minutes are logged at the end."""
     import plan as wp
 
     st.session_state["_focus_mode"] = True
-    st.html(SESSION_CSS + "<style>.bs-rest{text-align:center;padding:1.2rem 0}.bs-rest-n{font-size:4rem;font-weight:800;"
-            "letter-spacing:-.03em;background:var(--bs-grad);-webkit-background-clip:text;background-clip:text;"
-            "color:transparent}.bs-rest-l{opacity:.75}</style>")
+    settings = session_data.settings(username)
     kind = st.session_state.get("t_walk", "brisk")
     title, meta, steps = wp.WALKS.get(kind, wp.WALKS["brisk"])
     if st.button("Back", icon=":material/arrow_back:", key="walk_back"):
@@ -419,43 +609,160 @@ def walk_view(username, pages):
         st.switch_page(pages["home"])
     st.title(title)
     st.caption(meta)
-    ex = find_exercise(wp.WALK_PICTURE.get(kind, "Walking, Treadmill"))
-    gif = exercise_gif(ex) if ex else None
-    if gif:
-        ui.demo(gif)
-    ui.tracklist([(None, a, b) for a, b in steps])
     run = st.session_state.setdefault("t_walk_run", {"acc": 0.0, "t0": None})
-    _walk_clock()
-    a, b = st.columns(2)
-    if run["t0"]:
-        if a.button("Pause", icon=":material/pause:", key="walk_pause", width="stretch"):
-            run["acc"] += time.time() - run["t0"]
-            run["t0"] = None
+    started = bool(run["t0"] or run["acc"])
+    last = settings.get("cardio_last") or {}
+    saved = cardio.clean_saved(settings.get("cardio_plans"))
+    unit = "mph" if session_data.unit(username) != "kg" else "km/h"
+    mode = st.segmented_control("How", ["Steady", "Intervals"], default="Intervals" if kind == "intervals" else "Steady",
+                                key="walk_mode", label_visibility="collapsed", disabled=started) or "Steady"
+    intervals = mode == "Intervals"
+
+    # what the plan starts from: your last one, a ready-made one, or one you saved (picking one replaces the table)
+    if "cw_rows" not in st.session_state:
+        first = cardio.PRESETS["walkrun"][1]
+        st.session_state.update(cw_rows=last.get("rows") or first["rows"], cw_warm=int(last.get("warm", first["warm"])),
+                                cw_cool=int(last.get("cool", first["cool"])), cw_target=float(last.get("target", 0)), cw_ver=0)
+        st.session_state["cw_src"] = [dict(r) for r in st.session_state["cw_rows"]]
+    if intervals and not started:
+        names = {**{f"p:{k}": v[0] for k, v in cardio.PRESETS.items()}, **{f"s:{n}": n for n in saved}}
+        pick = st.pills("Start from", list(names), format_func=lambda k: names[k], key="walk_preset")
+        if pick and pick != st.session_state.get("cw_picked"):
+            src = cardio.PRESETS[pick[2:]][1] if pick.startswith("p:") else saved.get(pick[2:])
+            if src:
+                st.session_state.update(cw_rows=[dict(r) for r in src["rows"]], cw_warm=int(src["warm"]),
+                                        cw_cool=int(src["cool"]), cw_picked=pick, cw_ver=st.session_state["cw_ver"] + 1)
+                st.session_state["cw_src"] = [dict(r) for r in src["rows"]]
+        elif not pick:
+            st.session_state["cw_picked"] = None
+
+    top = st.container()  # the ring and Start sit first on the page, but are filled in last
+    steady = ""
+    if intervals and not started:
+        with st.expander("Build your plan", expanded=bool(st.session_state.get("cw_open"))):
+            st.caption("One row for each part, like you'd say it: Walk 5 min, Run 2 min, Walk 2 min. Change any row, add rows, "
+                       "or repeat one with Times.")
+            # the table always starts from the same rows for one version (a preset, a fill); only its RESULT is stored.
+            # Feeding the result back in as the starting rows makes the table lose what you typed.
+            rows = _rows_table(st.session_state["cw_src"], f"cw_tbl_{st.session_state['cw_ver']}", unit)
+            st.session_state["cw_rows"] = rows
+            a, b, c3 = st.columns(3)
+            st.session_state["cw_warm"] = 60 * a.number_input("Warm up (min)", 0, 60, int(st.session_state["cw_warm"]) // 60)
+            st.session_state["cw_cool"] = 60 * b.number_input("Cool down (min)", 0, 60, int(st.session_state["cw_cool"]) // 60)
+            st.session_state["cw_target"] = c3.number_input("Target (min)", 0.0, 600.0, float(st.session_state["cw_target"]), step=5.0,
+                                                           help="Optional: say 60 and it shows how much is left to fill.")
+            built = cardio.rows_to_plan(rows, st.session_state["cw_warm"], st.session_state["cw_cool"])
+            if built:
+                st.caption(_plan_summary(built, st.session_state["cw_target"]))
+                _, left = cardio.left_to_fill(st.session_state["cw_target"], built)
+                if left and left > 0 and st.button(f"Add {cardio.short(int(left * 60))} of easy walking", key="cw_fill", width="stretch"):
+                    easy = next((r for r in rows if r.get("kind") == "easy"), {})
+                    st.session_state["cw_rows"] = rows + [{"name": easy.get("name") or "Walk", "kind": "easy",
+                                                          "time": f"{int(round(left * 60))}s", "speed": easy.get("speed"),
+                                                          "incline": easy.get("incline"), "times": 1}]
+                    st.session_state["cw_src"] = [dict(r) for r in st.session_state["cw_rows"]]
+                    st.session_state["cw_ver"] += 1
+                    st.session_state["cw_open"] = True
+                    st.rerun()
+            n1, n2 = st.columns([3, 1.4], vertical_alignment="bottom")
+            nm = n1.text_input("Save this plan as", key="cw_name", placeholder="Tuesday treadmill")
+            if n2.button("Save", key="cw_save", width="stretch", disabled=not (nm.strip() and built)):
+                plans = {**saved, nm.strip()[:40]: {"rows": rows, "warm": st.session_state["cw_warm"], "cool": st.session_state["cw_cool"]}}
+                session_data.save_settings(username, cardio_plans=plans)
+                st.session_state["cw_open"] = True
+                st.toast(f"Saved: {nm.strip()[:40]}", icon=":material/check:")
+                st.rerun()
+            if saved:
+                gone = st.selectbox("Remove a saved plan", [""] + list(saved), format_func=lambda x: x or "Choose one",
+                                    key="cw_remove")
+                if gone and st.button(f"Remove {gone}", key="cw_remove_go"):
+                    session_data.save_settings(username, cardio_plans={n: p for n, p in saved.items() if n != gone})
+                    st.session_state["cw_picked"] = None
+                    st.rerun()
+        plan = cardio.rows_to_plan(st.session_state["cw_rows"], st.session_state["cw_warm"], st.session_state["cw_cool"])
+    elif not intervals and not started:
+        with st.expander("Speed and incline"):
+            e1, e2 = st.columns(2)
+            sp = e1.number_input(f"Speed ({unit})", 0.0, 30.0, float(last.get("steady_speed", 3.0)), step=0.1, key="cw_ss")
+            inc = e2.number_input("Incline %", 0.0, 40.0, float(last.get("steady_incline", 12.0 if kind == "incline" else 0.0)),
+                                  step=0.5, key="cw_si")
+        steady = ", ".join(x for x in (f"{sp:g} {unit}" if sp else "", f"{inc:g}% incline" if inc else "") if x)
+        st.session_state["cw_steady"] = (sp, inc)
+        plan = None
+    else:
+        plan = run.get("plan")
+    if not started:  # until Start, the ring previews the plan as it is now
+        run["plan"], run["unit"], run["steady"] = (plan or None), unit, steady
+    elif intervals and run.get("plan"):
+        plan = run["plan"]
+    plan = run.get("plan") if started else plan
+
+    with top:
+        if plan and not started:
+            st.caption(_plan_summary(plan, st.session_state.get("cw_target", 0)) + " A beep counts the last 3 seconds of each part.")
+        elif intervals and not started:
+            st.caption("Add at least one part below to build a plan.")
+        _walk_clock(settings.get("sound", True))
+        a, b = st.columns(2)
+        finished_plan = bool(plan) and _elapsed(run) >= cardio.total(plan)
+        if run["t0"]:
+            if a.button("Pause", icon=":material/pause:", key="walk_pause", width="stretch"):
+                run["acc"] += time.time() - run["t0"]
+                run["t0"] = None
+                st.rerun()
+        elif finished_plan:
+            a.caption("All parts done. Tap Finish to save it.")
+        elif a.button("Start" if not run["acc"] else "Resume", icon=":material/play_arrow:", key="walk_go", width="stretch",
+                      disabled=intervals and not plan):
+            if not run["acc"]:  # first start: remember this plan for next time
+                keep = dict(last)
+                if intervals:
+                    keep.update(rows=st.session_state["cw_rows"], warm=st.session_state["cw_warm"], cool=st.session_state["cw_cool"],
+                                target=st.session_state["cw_target"])
+                else:
+                    keep.update(steady_speed=st.session_state["cw_steady"][0], steady_incline=st.session_state["cw_steady"][1])
+                session_data.save_settings(username, cardio_last=keep)
+                st.html(AWAKE_JS, unsafe_allow_javascript=True, width=1)  # keep the screen on while walking
+            run["t0"] = time.time()
             st.rerun()
-    elif a.button("Start" if not run["acc"] else "Resume", icon=":material/play_arrow:", key="walk_go", width="stretch"):
-        run["t0"] = time.time()
-        st.rerun()
-    timed = int(round((run["acc"] + (time.time() - run["t0"] if run["t0"] else 0)) / 60))
-    mins = b.number_input("Minutes walked", 1, 300, max(1, timed) if timed else 30, key=f"walk_min_{timed}",
-                          help="Walked without the clock? Just set the minutes.")
+        elapsed_s = _elapsed(run) if started else 0
+        plan_s = cardio.total(plan) if plan else 0
+        default_min = max(1, round(plan_s / 60)) if plan else 30
+        suggest_min, _ = cardio.finish_minutes("", default_min, elapsed_s, plan_s)
+        typed = b.text_input("How long?", value=f"{suggest_min}", key=f"walk_time_{suggest_min}_{started}",
+                             help="Minutes, or 60:00 or 1:00:00. Forgot to stop the timer? Type the real time.")
+        mins, bad = cardio.finish_minutes(typed, default_min, elapsed_s, plan_s)
+        if bad:
+            st.caption("That time doesn't look right, so the suggestion is used.")
+        elif cardio.forgot_clock(elapsed_s, plan_s):
+            st.caption("The timer ran long, so this is the plan's length. Change it if that's wrong.")
+    if started and plan and not finished_plan:
+        _edit_ahead(run, unit)
+    if not plan and not started and not intervals:
+        ui.tracklist([(None, a_, b_) for a_, b_ in steps])
     if kind == "incline":
         e = research.get("incline-walk-12330")
         if e:
             st.caption(f"{e['claim']} ([source]({e['source']}))")
     with st.container(key="bs-donebar"):
-        if st.button("Finish walk", type="primary", icon=":material/flag:", key="walk_done", width="stretch"):
+        label = "Finish walk" if (not plan and kind in ("brisk", "incline")) else "Finish workout"
+        if st.button(label, type="primary", icon=":material/flag:", key="walk_done", width="stretch"):
             first = not session_data.all_sets(username)
             session_data.log_sets(username, uuid.uuid4().hex, datetime.now().isoformat(timespec="seconds"), "cardio",
                                   [{"exercise": f"Walk: {title}", "set_no": 1, "weight": 0.0, "reps": int(mins), "is_pr": False}])
             week, _ = training.streak_summary(session_data.all_sets(username))
             walked = sum(int(x["reps"]) for x in session_data.all_sets(username) if x.get("day_type") == "cardio"
                          and training.days_since(x["performed_at"]) < 7)
+            extra = [("Minutes this week", walked), ("Days this week", week)]
+            if plan:
+                extra.insert(0, ("Parts done", f"{cardio.parts_done(plan, _elapsed(run))} of {len(cardio.work_parts(plan))}"))
+            elif run.get("steady"):
+                extra.insert(0, ("Pace", run["steady"]))
             st.session_state.pop("t_walk_run", None)
             st.session_state.update(t_phase="landing", t_summary={
                 "unit": session_data.unit(username), "tier": "big" if first else "none", "prs": [], "sets": 0,
                 "volume": 0, "reps": 0, "minutes": int(mins), "names": [], "source": title, "first_ever": first,
-                "milestones": [], "week": week, "next": "full", "day": "cardio",
-                "extra": [("Minutes this week", walked), ("Days this week", week)]})
+                "milestones": [], "week": week, "next": "full", "day": "cardio", "extra": extra})
             st.rerun()
 
 
@@ -1154,6 +1461,7 @@ NOW_CSS = """<style>
   object-fit: contain !important; border-radius: 22px; margin: 0 auto; display: block; }
 .st-key-bs-stage [data-testid="stImage"] { display: flex; justify-content: center; width: 100%; }
 .bs-demo { display: flex; justify-content: center; }
+.bs-demo.hold img { max-height: min(19vh, 170px); }
 .bs-demo img { max-height: min(46vh, 420px); width: auto; max-width: 100%; object-fit: contain; border-radius: 22px; display: block; }
 .bs-now { text-align: center; margin: .8rem 0 .2rem; }
 .bs-now .nm { font-size: clamp(1.6rem, 6vw, 2.1rem); font-weight: 700; letter-spacing: -.02em; line-height: 1.12; }
@@ -1163,12 +1471,6 @@ NOW_CSS = """<style>
   letter-spacing: -.03em; line-height: 1; margin: .6rem 0 .2rem; }
 .bs-clock.done { background: var(--bs-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .bs-clock-l { text-align: center; opacity: .65; font-size: .9rem; margin-bottom: .4rem; }
-.st-key-bs-holdbtn { display: flex; align-items: center; }
-.st-key-bs-holdbtn > div, .st-key-bs-holdbtn [data-testid="stElementContainer"] { width: 100% !important; display: flex; justify-content: center; }
-.st-key-bs-holdbtn .stButton { max-width: none !important; width: auto !important; margin: 0 auto; }
-.st-key-bs-holdbtn button { width: 64px !important; height: 64px; border-radius: 50% !important; padding: 0 !important;
-  background: var(--bs-accent-soft) !important; border: none !important; }
-.st-key-bs-holdbtn button span[data-testid="stIconMaterial"] { font-size: 34px; color: var(--bs-accent-ink) !important; margin: 0 !important; }
 .st-key-keep-bs-corner [data-testid="stHorizontalBlock"] { justify-content: space-between; }
 .st-key-keep-bs-corner [data-testid="stColumn"] { flex: 0 0 auto !important; }
 .bs-elapsed { text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
@@ -1263,18 +1565,21 @@ def _hold_clock(key, target, value_key):
         st.session_state[value_key] = int(target)
         ui.ping()
         st.rerun(scope="app")
-    st.html(f'<div class="bs-clock {"done" if left == 0 else ""}">{left // 60}:{left % 60:02d}</div>'
-            f'<div class="bs-clock-l">{"Held. Tap Done." if left == 0 else "Holding" if t["t0"] else "Tap play when you are in position"}</div>')
-    with st.container(key="bs-holdbtn"):
-        if t["t0"]:
-            if st.button("", icon=":material/pause:", key=f"{key}:pause", help="Pause"):
-                t["acc"] += time.time() - t["t0"]
-                t["t0"] = None
-                st.session_state[value_key] = int(t["acc"])
-                st.rerun()
-        elif left > 0 and st.button("", icon=":material/play_arrow:", key=f"{key}:go", help="Start the hold"):
-            t["t0"] = time.time()
+    ui.ring("#16A34A" if left == 0 else "#7C3AED", 100 * (1 - left / target) if target else 100,
+            "Held" if left == 0 else "Holding" if t["t0"] else "Hold",
+            f"{left // 60}:{left % 60:02d}", [f"{target} s hold"], small=True)
+    st.html('<div style="text-align:center;opacity:.75;font-size:.9rem">'
+            + ("Held. Tap Done." if left == 0 else "" if t["t0"] else "Tap play when you are in position") + "</div>")
+    if t["t0"]:
+        if st.button("Pause", icon=":material/pause:", key=f"{key}:pause", width="stretch"):
+            t["acc"] += time.time() - t["t0"]
+            t["t0"] = None
+            st.session_state[value_key] = int(t["acc"])
             st.rerun()
+    elif left > 0 and st.button("Resume" if t["acc"] else "Start hold", icon=":material/play_arrow:", key=f"{key}:go",
+                                width="stretch"):
+        t["t0"] = time.time()
+        st.rerun()
 
 
 BUILTIN = "__builtin__"   # the saved choice that means "the suggested list, not one of my playlists"
@@ -1545,7 +1850,7 @@ def _set_panel(sess, item):
     if ex and ui.link_demo(ex, height=240):  # a move kept as a link: that site's own player
         demo = None
     if demo:  # an <img>, not st.image: st.image re-encodes animated WebP and only the first frame was left
-        st.html(f'<div class="bs-demo"><img src="{html.escape(demo)}" alt="{html.escape(name)} demo"></div>')
+        st.html(f'<div class="bs-demo{" hold" if hold else ""}"><img src="{html.escape(demo)}" alt="{html.escape(name)} demo"></div>')
     note = formtips.motion_note(_media_name(item))
     if note:  # two photos can't show this motion: say so and show the steps right here
         st.caption(note)
