@@ -13,6 +13,7 @@ import training
 import folders
 import playlist_builder
 import video_import
+import warmups
 import ui
 from exercise_data import exercise_gif, find_exercise, load_exercises, mini_url, prepare_minis, anim_url, thumb_url
 
@@ -47,6 +48,9 @@ def lifts_page(username, pages):
         return
     if view and view[0] == "folder" and any(f["id"] == view[1] for f in session_data.folder_state(username)["folders"]):
         _folder_page(username, view[1])
+        return
+    if view and view[0] == "phases":
+        _phases_page(username)
         return
     if view and view[0] == "build":
         playlist_builder.page(username, pages)
@@ -169,6 +173,11 @@ def _routines(username, pages):
     if st.button("From a video or link", icon=":material/movie:", key="pl_import", width="stretch"):
         st.session_state["lib_view"] = ("import",)
         st.rerun()
+    opened, _ = ui.tap_row("pl-phases", "self_improvement", "Warm-ups and cool-downs",
+                           "Which ones are used, and make them your own", icon=True)
+    if opened:
+        st.session_state["lib_view"] = ("phases",)
+        st.rerun()
     names = session_data.routines(username)
     state = session_data.folder_state(username)
     if not names and not state["folders"]:
@@ -186,6 +195,97 @@ def _routines(username, pages):
     if state["folders"] and loose:
         st.caption("Not in a folder")
     _playlist_rows(username, loose, "pl")
+
+
+PHASES = (("warmup", "Warm-up"), ("cooldown", "Cool-down"))
+AREAS = (("upper", "Upper body"), ("lower", "Lower body"), ("full", "Full body"))
+
+
+def _set_phase_pick(username, phase, area, pick):
+    saved = dict(session_data.settings(username).get("phase_pick") or {})
+    saved[f"{phase}:{area}"] = pick
+    session_data.save_settings(username, phase_pick=saved)
+
+
+def _phase_pick_changed(username, phase, area):
+    v = st.session_state.get(f"ph_{phase}_{area}")
+    if v:
+        _set_phase_pick(username, phase, area, v)
+
+
+def _make_phase_copy(username, phase, area):
+    """Copy the suggested list into a playlist of your own (so you can change it), and use it for this slot."""
+    import today
+
+    label = dict(PHASES)[phase]
+    name = f"{label}: {dict(AREAS)[area]}"
+    n = 2
+    while name in session_data.routines(username):
+        name, n = f"{label}: {dict(AREAS)[area]} {n}", n + 1
+    moves = (today.WARMUPS if phase == "warmup" else today.COOLDOWNS)[area]
+    hold = phase == "cooldown"
+    session_data.add_routine(username, name, moves, 1, 30 if hold else 10, 1)
+    _set_phase_pick(username, phase, area, name)
+    st.session_state["lib_view"] = ("pl", name)   # straight into it, to change the moves
+
+
+def _phases_page(username):
+    """Warm-ups and cool-downs: what is offered before and after a workout, for each kind of day, and how to make it yours."""
+    import today
+
+    if st.button("Playlists", icon=":material/arrow_back:", key="ph_back"):
+        st.session_state.pop("lib_view", None)
+        st.session_state["lib_tab_next"] = "Playlists"
+        st.rerun()
+    st.title("Warm-ups and cool-downs", anchor=False)
+    st.caption("Before a strength workout BodySync offers a warm-up, and a cool-down after. For each kind of day it uses a playlist "
+               "of yours when its name (or its folder's) says warm-up or cool-down, and mentions that body area. Otherwise it "
+               "offers a suggested list. Pick what you want here, or copy the suggestion and change it. Skipping is always one tap.")
+    off = dict(session_data.settings(username).get("phase_off") or {})
+    for phase, label in PHASES:
+        on = st.toggle(f"Offer a {label.lower()}", value=not off.get(phase), key=f"ph_on_{phase}")
+        if on == bool(off.get(phase)):
+            off[phase] = not on
+            session_data.save_settings(username, phase_off=off)
+    names = session_data.routines(username)
+    state = session_data.folder_state(username)
+    folder_of = lambda p: (folders.folder_of(state, p) or {}).get("name", "")
+    saved_all = session_data.settings(username).get("phase_pick") or {}
+    for phase, label in PHASES:
+        st.subheader(label + "s", anchor=False)
+        for area, area_name in AREAS:
+            saved = saved_all.get(f"{phase}:{area}")
+            using = None if saved == today.BUILTIN else warmups.pick(names, folder_of, phase, area, saved)
+            if using and not today._playlist_moves(username, using)[0]:
+                using = None
+            fit, rest = warmups.candidates(names, folder_of, phase, area)
+            options = [today.BUILTIN] + fit + rest
+            with st.container(border=True, key=f"ph-{phase}-{area}"):
+                st.markdown(f"**{area_name}**")
+                if using:
+                    st.caption(f"Your playlist: {ui.md_escape(using)}"
+                               + ("" if saved else " (picked because its name says so)"))
+                else:
+                    mv = (today.WARMUPS if phase == "warmup" else today.COOLDOWNS)[area]
+                    st.caption("Suggested: " + ", ".join(mv))
+                st.session_state[f"ph_{phase}_{area}"] = using or today.BUILTIN
+                st.selectbox("Use", options, key=f"ph_{phase}_{area}", label_visibility="collapsed",
+                             format_func=lambda o: "Suggested list" if o == today.BUILTIN else ui.md_escape(o),
+                             on_change=_phase_pick_changed, args=(username, phase, area))
+                with ui.pair(f"ph-act-{phase}-{area}") as (a, b):
+                    if using:
+                        if a.button("Edit it", icon=":material/edit:", key=f"ph_edit_{phase}_{area}", width="stretch"):
+                            st.session_state["lib_view"] = ("pl", using)
+                            st.rerun()
+                        b.button("Use the suggestion", icon=":material/undo:", key=f"ph_sug_{phase}_{area}", width="stretch",
+                                 on_click=_set_phase_pick, args=(username, phase, area, today.BUILTIN))
+                    else:
+                        if a.button("Make my own copy", icon=":material/content_copy:", key=f"ph_copy_{phase}_{area}",
+                                    width="stretch"):
+                            _make_phase_copy(username, phase, area)
+                            st.rerun()
+                        b.caption("Or make a playlist and call it a warm-up.")
+    st.caption("Your own warm-ups also show up when you plan your week: add one to a day and it is coloured as a warm-up.")
 
 
 def _playlist_rows(username, names, prefix):
@@ -447,15 +547,25 @@ def _this_week(username, pages):
     import plan as wp
 
     plan = wp.get(username)
+
+    def open_planner(edit):
+        for k in [k for k in st.session_state if k.startswith("wp_")]:
+            del st.session_state[k]
+        st.session_state.update(t_phase="plan")
+        if edit:
+            st.session_state.update(wp_step=3, wp_day=0, wp_edit=True)
+        ui.to_workout(pages)
+
     if plan:
+        # the same kind of row as "Create your own" in Skills: at the top, so editing is the first thing you see
+        opened, _ = ui.tap_row("lib-wk-edit", "edit_calendar", "Edit your week", "Go through it day by day", icon=True)
+        if opened:
+            open_planner(True)
         _week_rows(username, pages, plan)
-        st.write("")
-        if st.button("Edit my week", icon=":material/edit_calendar:", key="lib_plan_edit"):
-            for k in [k for k in st.session_state if k.startswith("wp_")]:
-                del st.session_state[k]
-            st.session_state.update(t_phase="plan", wp_step=3)
-            ui.to_workout(pages)
         return
+    opened, _ = ui.tap_row("lib-wk-new", "edit_calendar", "Create your week", "Pick your days, then fill each one", icon=True)
+    if opened:
+        open_planner(False)
     goal = wp.default_goal(username)
     draft = wp.suggest(username, None, goal)
     st.caption(f"No plan yet. A suggested week for your goal ({wp.GOALS[goal][0].lower()}):")

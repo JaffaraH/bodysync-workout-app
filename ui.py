@@ -906,6 +906,13 @@ def to_workout(pages):
     go("workout")
 
 
+def cloud_lift():
+    """On Streamlit Community Cloud a "Created by / Hosted with Streamlit" badge is drawn over the bottom of the app, outside
+    our page. Inside that frame this sets --bs-lift (50px) so bars pinned to the bottom keep their buttons above it."""
+    st.html("<script>try{if(window.self!==window.top&&/streamlit\\.app$/.test(location.hostname))"
+            "document.documentElement.style.setProperty('--bs-lift','50px')}catch(e){}</script>", unsafe_allow_javascript=True, width=1)
+
+
 def tab_bar(pages, current=None, keys=("home", "workout", "lifts", "skills", "profile"), labels=None):
     """The phone tab bar: five places, icon over a short label, the current one coloured.
     Streamlit marks the current page link only with a generated class, so we colour it by position."""
@@ -914,10 +921,7 @@ def tab_bar(pages, current=None, keys=("home", "workout", "lifts", "skills", "pr
     st.html("<style>:root { --bs-tab-bg: %s; --bs-tab-line: %s; --bs-tab-off: %s; --bs-tab-on: %s; }</style>" % (
         ("#0A0A14", "rgba(237,235,255,.12)", "#8C87B5", "#C4A1FF") if dark else ("#FFFFFF", "rgba(27,23,64,.10)", "#7A759C", "#7C3AED")))
     st.markdown(TAB_CSS, unsafe_allow_html=True)
-    # On Streamlit Community Cloud a "Created by / Hosted with Streamlit" badge is drawn over the bottom of the app, outside
-    # our page, and hid this bar. Inside that frame we make the bar taller (its icons stay above the badge, its background runs to the bottom edge) and lift the bars above it.
-    st.html("<script>try{if(window.self!==window.top&&/streamlit\\.app$/.test(location.hostname))"
-            "document.documentElement.style.setProperty('--bs-lift','50px')}catch(e){}</script>", unsafe_allow_javascript=True, width=1)
+    cloud_lift()
     if current in keys:
         n = keys.index(current) + 1
         sel = f".st-key-bs-tabbar > div:nth-child({n}) a"

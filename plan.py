@@ -248,7 +248,50 @@ def default_days(username, count=None):
     return SPREAD[n]
 
 
-def _lift_keys(username, n):
+SPLITS = {  # how the strength days are divided: name, one line, the playlists it cycles through
+    "full": ("Full body", "Every session trains everything. Simple, and good with 2 or 3 days.", None),
+    "upper_lower": ("Upper / Lower", "Upper body, then lower body. Works with 4 days (each trained twice).",
+                    ["cur:upper-home", "cur:lower-home"]),
+    "ppl": ("Push / Pull / Legs", "Three kinds of day on repeat. Best with 3 to 6 days. Needs a gym.",
+            ["cur:push-gym", "cur:pull-gym", "cur:quads-gym"]),
+}
+
+# The usual order inside one session (skill and movement work while fresh, strength before cardio), from coaching guides.
+KIND_ORDER = {"warmup": 0, "skill": 1, "strength": 2, "cardio": 3, "cooldown": 4}
+KIND_NAMES = {"warmup": "Warm-up", "skill": "Skill", "strength": "Workout", "cardio": "Cardio", "cooldown": "Cool-down"}
+
+
+def item_kind(username, key):
+    """What an item is, for colour and for ordering: warmup / skill / strength / cardio / cooldown. A playlist of your own
+    counts as a warm-up or cool-down when its name says so (the same words warmups.py uses to find your own warm-ups)."""
+    import warmups
+
+    kind = key.partition(":")[0]
+    if kind in ("walk", "iv"):
+        return "cardio"
+    if kind == "sk":
+        return "skill"
+    name = label(username, key)
+    if warmups._has(name, warmups.PHASE_WORDS["cooldown"]) and not warmups._has(name, ("workout",)):
+        return "cooldown"
+    if warmups._has(name, warmups.PHASE_WORDS["warmup"]):
+        return "warmup"
+    return "strength"
+
+
+def usual_order(username, items):
+    """The same items, warm-up first, then skill, strength, cardio, cool-down. Stable: ties keep your order."""
+    return sorted(items, key=lambda k: KIND_ORDER[item_kind(username, k)])
+
+
+def _lift_keys(username, n, split="full"):
+    cycle = (SPLITS.get(split) or SPLITS["full"])[2]
+    if cycle:
+        return [cycle[i % len(cycle)] for i in range(n)]
+    return _full_keys(username, n)
+
+
+def _full_keys(username, n):
     """n strength sessions: whole body for up to 3 days (ACSM novice-total-body), upper and lower alternating for
     4+ when there are enough tracked lifts (each trained twice: frequency-2x)."""
     if len(session_data.lifts(username)) >= MIN_LIFTS:
@@ -269,7 +312,7 @@ def _spaced(days, n):
     return [days[round(i * (len(days) - 1) / (n - 1))] for i in range(n)]  # first to last, evenly
 
 
-def suggest(username, days=None, goal=None):
+def suggest(username, days=None, goal=None, split="full"):
     """A week from the chosen days and goals. The first goal decides the main days; the others add light extras
     (a walk, a stretch, a skill practice) on days left free. Routines are never guessed in."""
     goals = goal if isinstance(goal, list) else [goal or default_goal(username)]
@@ -280,13 +323,13 @@ def suggest(username, days=None, goal=None):
     plan = {}
     if main == "lose":  # keep strength (muscle), add walking minutes (weight-loss-activity)
         lift_days = _spaced(days, min(3, max(1, (n + 1) // 2)))
-        for d, k in zip(lift_days, _lift_keys(username, len(lift_days))):
+        for d, k in zip(lift_days, _lift_keys(username, len(lift_days), split)):
             plan[str(d)] = k
         for d in days:
             plan.setdefault(str(d), "walk:brisk")
     elif main == "healthy":  # WHO: muscle strengthening plus 150-300 aerobic minutes
         lift_days = _spaced(days, min(2, n))
-        for d, k in zip(lift_days, _lift_keys(username, len(lift_days))):
+        for d, k in zip(lift_days, _lift_keys(username, len(lift_days), split)):
             plan[str(d)] = k
         filler = STRETCH_DAY if goals[0] == "mobility" else "walk:brisk"
         for d in days:
@@ -294,12 +337,12 @@ def suggest(username, days=None, goal=None):
     elif main == "skill" and _active_skills(username):
         skill_id = _active_skills(username)[0][0]
         lift_days = _spaced(days, n // 2) if n >= 2 else []
-        for d, k in zip(lift_days, _lift_keys(username, len(lift_days))):
+        for d, k in zip(lift_days, _lift_keys(username, len(lift_days), split)):
             plan[str(d)] = k
         for d in days:
             plan.setdefault(str(d), f"sk:{skill_id}")
     else:  # strength, muscle (and skill with no skill chosen yet)
-        for d, k in zip(days, _lift_keys(username, n)):
+        for d, k in zip(days, _lift_keys(username, n, split)):
             plan[str(d)] = k
     free = [d for d in range(7) if str(d) not in plan]
     extras = []  # light extras for the other goals, on free days only
@@ -469,6 +512,20 @@ def then_options(opts, main):
     Never rest, and never the main item itself."""
     keep = [o for o, _ in opts if o not in (REST, main)]
     return sorted(keep, key=lambda o: 0 if o.startswith("walk:") else 1 if o.startswith("sk:") else 2)  # stable
+
+
+def add_options(username, opts):
+    """What can be added to a session, grouped: walks and interval plans, skills, warm-ups, workouts, then cool-downs.
+    Returns (keys in that order, {key: label}); warm-ups and cool-downs are labelled so the group is easy to see."""
+    labels = {}
+    groups = {"cardio": [], "skill": [], "warmup": [], "strength": [], "cooldown": []}
+    for k, v in opts:
+        if k == REST:
+            continue
+        kind = item_kind(username, k)
+        labels[k] = f"{KIND_NAMES[kind]}: {v}" if kind in ("warmup", "cooldown") and not v.lower().startswith(("warm", "cool")) else v
+        groups[kind].append(k)
+    return [k for g in ("cardio", "skill", "warmup", "strength", "cooldown") for k in groups[g]], labels
 
 
 def save_then(username, then):

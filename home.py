@@ -234,7 +234,7 @@ def planned_today(username, pages, wp, dots, trained_today):
     if st.button("Edit my week", icon=":material/edit_calendar:", key="home_plan_edit", type="tertiary"):
         for k in [k for k in st.session_state if k.startswith("wp_")]:
             del st.session_state[k]
-        st.session_state.update(t_phase="plan", wp_step=3)
+        st.session_state.update(t_phase="plan", wp_step=3, wp_day=0, wp_edit=True)
         ui.to_workout(pages)
     st.write("")
 

@@ -76,6 +76,10 @@ header, [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [d
 .ob-credit a { color: var(--sp-faint) !important; text-decoration: underline; text-underline-offset: 2px; }
 
 /* main column */
+.st-key-ob-q [data-testid="stLayoutWrapper"]:has(> .st-key-ob-foot) { position: sticky; bottom: 0; z-index: 5; }
+@media (max-width: 1023px) {  /* phone: Continue stays in view, however long the list of answers is */
+  .st-key-ob-q .st-key-ob-foot { background: var(--sp-page); padding: .6rem 0 calc(.8rem + var(--bs-lift, 0px)); box-shadow: 0 -10px 14px -6px var(--sp-page); }
+}
 .st-key-ob-main { min-height: 100vh; box-sizing: border-box; padding: 28px clamp(32px, 6vw, 104px) 40px; gap: 0 !important; }
 .st-key-ob-main > * { max-width: 620px; width: 100% !important; }
 .st-key-ob-main > :first-child { margin-bottom: auto; }
@@ -442,6 +446,7 @@ def onboarding(username, pages, settings):
 
 
 def _question(username, ladders, step):
+    ui.cloud_lift()
     key, title, sub = STEPS[step]
     last = step == len(STEPS) - 1
     with st.container(key="keep-ob-top"):

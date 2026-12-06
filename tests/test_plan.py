@@ -127,6 +127,44 @@ def test_save_and_swap_keep_sessions():
     assert plan.session_walk_minutes(None) == 0
 
 
+def test_item_kinds_and_usual_order():
+    """Every item has a kind (colour and order); the usual order puts warm-up, skill, strength, cardio, cool-down."""
+    labels = {"sk:p": "Practise: Push-up", "walk:brisk": "Brisk walk", "iv:A": "Interval: A", "cur:x": "Lower body",
+              "rt:w": "Hip warm-up", "rt:c": "Cool down stretch", "": ""}
+    plan.label = lambda u, k: labels.get(k, k)
+    kinds = {k: plan.item_kind("u", k) for k in labels if k}
+    assert kinds == {"sk:p": "skill", "walk:brisk": "cardio", "iv:A": "cardio", "cur:x": "strength",
+                     "rt:w": "warmup", "rt:c": "cooldown"}, kinds
+    assert plan.usual_order("u", ["iv:A", "cur:x", "rt:c", "sk:p", "rt:w"]) == ["rt:w", "sk:p", "cur:x", "iv:A", "rt:c"]
+    assert plan.usual_order("u", ["walk:brisk", "iv:A"]) == ["walk:brisk", "iv:A"]   # ties keep your order
+    assert plan.usual_order("u", []) == []
+
+
+def test_splits_cycle_their_playlists():
+    plan.session_data.settings = lambda u: {}
+    plan.session_data.lifts = lambda u: []
+    assert plan._lift_keys("u", 4, "upper_lower") == ["cur:upper-home", "cur:lower-home"] * 2
+    assert plan._lift_keys("u", 4, "ppl") == ["cur:push-gym", "cur:pull-gym", "cur:quads-gym", "cur:push-gym"]
+    assert plan._lift_keys("u", 2, "nonsense")[0].startswith("cur:")   # an unknown split falls back to full body
+    assert set(plan.SPLITS) == {"full", "upper_lower", "ppl"}
+    import today
+    ids = {w["id"] for w in today.curated()}
+    for k, (_, _, cyc) in plan.SPLITS.items():
+        for key in cyc or []:
+            assert key.split(":")[1] in ids, (k, key)
+
+
+def test_add_options_are_grouped():
+    labels = {"walk:brisk": "Brisk walk", "iv:A": "Interval: A", "sk:p": "Practise: Push-up", "cur:x": "Lower body",
+              "rt:w": "Hip routine (my playlist)", "rt:c": "Cool down stretch", "rt:z": "Mobility flow (my playlist)"}
+    plan.label = lambda u, k: {"rt:w": "Hip warm-up"}.get(k, labels.get(k, k))
+    opts = [("rest", "Rest")] + [(k, v) for k, v in labels.items()]
+    keys, shown = plan.add_options("u", opts)
+    assert "rest" not in keys and len(keys) == 7
+    assert keys.index("walk:brisk") < keys.index("sk:p") < keys.index("rt:z") < keys.index("cur:x") < keys.index("rt:c")
+    assert shown["rt:z"].startswith("Warm-up: ") and shown["rt:c"] == "Cool down stretch" and shown["cur:x"] == "Lower body"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
