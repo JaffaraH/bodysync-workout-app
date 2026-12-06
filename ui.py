@@ -666,8 +666,8 @@ TAB_CSS = """
 @media (max-width: 1023px) {
   header[data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none !important; }
   .block-container { padding-bottom: calc(6.5rem + var(--bs-lift, 0px)) !important; padding-top: 1.25rem !important; }
-  .st-key-bs-tabbar { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 !important; position: fixed; left: 0; right: 0; bottom: var(--bs-lift, 0px);
-    z-index: 999; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); box-sizing: border-box; width: 100% !important;
+  .st-key-bs-tabbar { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 !important; position: fixed; left: 0; right: 0; bottom: 0;
+    z-index: 999; padding: 6px 6px calc(6px + var(--bs-lift, 0px) + env(safe-area-inset-bottom)); box-sizing: border-box; width: 100% !important;
     background: color-mix(in srgb, var(--bs-tab-bg) 86%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border-top: 1px solid var(--bs-tab-line); }
   .st-key-bs-tabbar > div { width: auto !important; min-width: 0; }
@@ -915,9 +915,9 @@ def tab_bar(pages, current=None, keys=("home", "workout", "lifts", "skills", "pr
         ("#0A0A14", "rgba(237,235,255,.12)", "#8C87B5", "#C4A1FF") if dark else ("#FFFFFF", "rgba(27,23,64,.10)", "#7A759C", "#7C3AED")))
     st.markdown(TAB_CSS, unsafe_allow_html=True)
     # On Streamlit Community Cloud a "Created by / Hosted with Streamlit" badge is drawn over the bottom of the app, outside
-    # our page, and hid this bar. Inside that frame we lift the bar (and the bars pinned above it) clear of the badge.
+    # our page, and hid this bar. Inside that frame we make the bar taller (its icons stay above the badge, its background runs to the bottom edge) and lift the bars above it.
     st.html("<script>try{if(window.self!==window.top&&/streamlit\\.app$/.test(location.hostname))"
-            "document.documentElement.style.setProperty('--bs-lift','56px')}catch(e){}</script>", unsafe_allow_javascript=True, width=1)
+            "document.documentElement.style.setProperty('--bs-lift','50px')}catch(e){}</script>", unsafe_allow_javascript=True, width=1)
     if current in keys:
         n = keys.index(current) + 1
         sel = f".st-key-bs-tabbar > div:nth-child({n}) a"
