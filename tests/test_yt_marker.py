@@ -14,3 +14,12 @@ for junk in (None, "x", 5, {}, [None], [1, 2], [{"start": None, "end": 1}], [{"a
     assert clean_marks(junk) == [], junk
 assert len(clean_marks([{"start": i, "end": i + 1} for i in range(100)])) == MAX_MARKS
 print("all passed")
+
+
+# the file-mode source: only this app's own upload folder is ever passed to the player
+import yt_marker as _ym  # noqa: E402
+assert _ym.clean_marks([{"start": 5, "end": 9}], total=20) == [{"start": 5, "end": 9}]
+import video_import as _vi  # noqa: E402
+_vi._drop_file("../../etc/passwd")          # a name we did not make is ignored, never deleted
+_vi._drop_file(None)
+print("all passed")

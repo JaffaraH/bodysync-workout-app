@@ -147,6 +147,9 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
         sd = week_plan.describe(username, extra)
         if sd:
             title, rows = f"{title} + {sd[0]}", rows + [(None, f"{sd[0]} practice", sd[2])]
+    then = week_plan.then_key(username, day) if day is not None else None
+    if then:  # a second part follows: leg day, then a walk
+        title += f" then {week_plan.label(username, then).replace('Practise: ', '')}"
     ui.hero(kicker, title, meta, img)
     if primary and not key.startswith(("walk:", "sk:")):  # same options as every workout card on Home
         def light_start(light):
@@ -164,6 +167,12 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
     return True
 
 
+def _with_then(username, nxt):
+    """'Leg day then Incline walk' for the next planned day (nxt = (weekday, key))."""
+    then = week_plan.then_key(username, nxt[0])
+    return week_plan.label(username, nxt[1]) + (f" then {week_plan.label(username, then)}" if then else "")
+
+
 def planned_today(username, pages, wp, dots, trained_today):
     """With a plan: today's workout (or rest), then the week. Nothing is ever marked missed."""
     today_i = date.today().weekday()
@@ -175,11 +184,18 @@ def planned_today(username, pages, wp, dots, trained_today):
                       "Start practice" if key.startswith("sk:") else "Start walk" if key.startswith("walk:") else "Start",
                       "home_plan_go", day=today_i)
     elif trained_today:
+        then = week_plan.then_key(username, today_i)
+        flag = f"then_started_{date.today().isoformat()}"
+        if then and not st.session_state.get(flag):  # the second part of today's plan (leg day, then a walk)
+            st.markdown(f"**Next in today's plan: {week_plan.label(username, then).replace('Practise: ', '')}**")
+            if st.button("Start it", type="primary", icon=":material/play_arrow:", key="home_plan_then", width="stretch"):
+                st.session_state[flag] = True
+                week_plan.start(username, pages, then)
         st.html('<p class="bs-week"><b>Done for today.</b> Rest and recovery are part of getting stronger.'
-                + (f" Next: {html.escape(week_plan.label(username, nxt[1]))}, {when(nxt[0])}." if nxt else "") + "</p>")
+                + (f" Next: {html.escape(_with_then(username, nxt))}, {when(nxt[0])}." if nxt else "") + "</p>")
     else:
         st.html('<p class="bs-week"><b>Rest day.</b> '
-                + (f"Next: {html.escape(week_plan.label(username, nxt[1]))}, {when(nxt[0])}." if nxt else "") + "</p>")
+                + (f"Next: {html.escape(_with_then(username, nxt))}, {when(nxt[0])}." if nxt else "") + "</p>")
         a, b = st.columns(2)
         if a.button("5-minute stretch", icon=":material/self_improvement:", key="home_plan_stretch", width="stretch"):
             import today

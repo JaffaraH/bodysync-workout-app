@@ -311,6 +311,26 @@ def day_skill(username, day):
     return k if k and k.partition(":")[2] in dict(_active_skills(username)) else None
 
 
+def then_key(username, day):
+    """The second thing planned after a day's main one (leg day, then a walk), or None. Dropped when it no longer exists
+    or is the same as the main item."""
+    k = (session_data.settings(username).get("week_then") or {}).get(str(day))
+    main = get(username).get(str(day))
+    return k if k and main and k != REST and k != main and k in {o for o, _ in options(username)} else None
+
+
+def then_options(opts, main):
+    """What can follow a day's main item: walks and skills first (the usual second part), then everything else.
+    Never rest, and never the main item itself."""
+    keep = [o for o, _ in opts if o not in (REST, main)]
+    return sorted(keep, key=lambda o: 0 if o.startswith("walk:") else 1 if o.startswith("sk:") else 2)  # stable
+
+
+def save_then(username, then):
+    """Keep {day: key} for the days that have one; 'rest' or empty means nothing follows."""
+    session_data.save_settings(username, week_then={str(d): k for d, k in then.items() if k and k != REST})
+
+
 def start(username, pages, key, day=None):
     """Start a planned day. If that day also has a skill practice, it runs as one workout: the workout, then the
     skill's drills and current step."""
@@ -394,8 +414,10 @@ def week_html(username, plan, dots):
             continue
         state = "done" if dots[d] else "today" if d == today_i else "past" if d < today_i else ""
         mark = {"done": "Done", "today": "Today"}.get(state, "")
+        then = then_key(username, d)
+        name = label(username, key) + (f" then {label(username, then)}" if then else "")
         rows.append(f'<div class="bs-wp {state}"><span class="dd">{DAYS[d][:3]}</span>'
-                    f'<span class="tt">{html.escape(label(username, key))}</span><span class="mk">{mark}</span></div>')
+                    f'<span class="tt">{html.escape(name)}</span><span class="mk">{mark}</span></div>')
     css = ("<style>.bs-wp{display:flex;align-items:center;gap:.8rem;padding:.6rem 0;border-bottom:1px solid rgba(139,92,246,.14)}"
            ".bs-wp .dd{width:2.6rem;font-weight:650;font-size:.9rem;opacity:.7}.bs-wp .tt{flex:1;min-width:0}"
            ".bs-wp .mk{font-size:.8rem;font-weight:650;opacity:.75}.bs-wp.today .dd,.bs-wp.today .mk{color:var(--bs-accent-ink);opacity:1}"

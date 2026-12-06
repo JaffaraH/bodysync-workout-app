@@ -423,6 +423,9 @@ def _week_rows(username, pages, plan, live=True):
         extra = wp.day_skill(username, d)
         if extra:
             title += f" + {wp.label(username, extra).replace('Practise: ', '')}"
+        then = wp.then_key(username, d)
+        if then:
+            title += f" then {wp.label(username, then).replace('Practise: ', '')}"
         steps = wp.walk_today(username, d)
         if steps:
             title += f" + {steps // 1000}k walk"

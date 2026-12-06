@@ -26,9 +26,10 @@ def clean_marks(value, total=0):
     return sorted(out, key=lambda x: x["start"])[:MAX_MARKS]
 
 
-def marker(video_id, key, marks=()):
-    """Draw the player with tap buttons for video_id; returns the cleaned marks so far ([] until the person taps)."""
+def marker(video_id="", key="", marks=(), src=""):
+    """Draw the player with tap buttons for a YouTube video_id, OR for a video file served by this app (src, like
+    '/app/static/uploads/x.mp4'); returns the cleaned marks so far ([] until the person taps)."""
     global _component
     if _component is None:
         _component = components.declare_component("yt_marker", path=str(Path(__file__).parent / "components" / "yt_marker"))
-    return clean_marks(_component(video_id=video_id, marks=list(marks), key=key, default=[]))
+    return clean_marks(_component(video_id=video_id, src=src if str(src).startswith('/app/static/uploads/') else '', marks=list(marks), key=key, default=[]))

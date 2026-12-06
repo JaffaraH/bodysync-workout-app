@@ -123,6 +123,20 @@
   });
   $("back").onclick = () => player && player.seekTo(Math.max(0, player.getCurrentTime() - 10), true);
   $("fwd").onclick = () => player && player.seekTo(player.getCurrentTime() + 10, true);
+  // A video file this app is serving (the person's own upload): same buttons, a plain <video> instead of YouTube's player.
+  // It answers the few questions the page asks of YouTube's player, so everything above works for both.
+  function loadFile(src) {
+    videoId = src;
+    const v = document.createElement("video");
+    v.src = src; v.controls = true; v.playsInline = true; v.preload = "metadata";
+    v.style.cssText = "width:100%;height:100%;object-fit:contain;background:#000";
+    $("player").appendChild(v);
+    $("player").style.aspectRatio = "16/10";
+    player = {getCurrentTime: () => v.currentTime, getDuration: () => v.duration || 0, seekTo: t => { v.currentTime = t; },
+              playVideo: () => v.play(), setPlaybackRate: r => { v.playbackRate = r; }};
+    v.onloadedmetadata = () => { ready = true; status(""); };
+    v.onerror = () => status("This video can't be played here. Try an MP4.");
+  }
   function load(id) {
     videoId = id;
     const go = () => {
@@ -138,7 +152,8 @@
   window.addEventListener("message", e => {
     if (!e.data || e.data.type !== "streamlit:render") return;
     const a = e.data.args || {};
-    if (a.video_id && a.video_id !== videoId) { load(a.video_id); marks = a.marks || []; paint(); }
+    if (a.src && a.src !== videoId) { loadFile(a.src); marks = a.marks || []; paint(); }
+    else if (a.video_id && a.video_id !== videoId) { load(a.video_id); marks = a.marks || []; paint(); }
   });
   send("streamlit:componentReady", {apiVersion: 1});
   paint();

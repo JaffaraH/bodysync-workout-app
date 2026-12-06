@@ -16,10 +16,13 @@ State lives in st.session_state["vi"] (a dict) plus widget keys starting "vi_"; 
 import base64
 import contextlib
 import io
+import re
 import time
+import uuid
 
 import streamlit as st
 
+import config
 import exercise_data as ed
 import link_meta
 import page_import
@@ -49,10 +52,84 @@ def _s():
 
 
 def _reset():
-    """Forget the video, the moves and every widget this page made."""
+    """Forget the video, the moves and every widget this page made (and delete the copy the player was reading)."""
+    _drop_file((st.session_state.get("vi") or {}).get("file"))
     st.session_state.pop("vi", None)
     for k in [k for k in st.session_state if str(k).startswith("vi_")]:
         del st.session_state[k]
+
+
+UPLOADS = config.BASE_DIR / "static" / "uploads"
+URL_PREFIX = "/app/static/uploads/"
+
+
+def _publish_file(s):
+    """Put the picked video where the page's own player can read it (the app serves ./static to this browser), under a long
+    random name, and return its address. It lives only while the person is marking moves: _reset() deletes it, and any copy
+    left behind by a closed tab is swept after a day. Never shown or linked anywhere else."""
+    if s.get("file"):
+        return URL_PREFIX + s["file"]
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - 86400
+    for old in UPLOADS.glob("*.mp4"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+    name = uuid.uuid4().hex + ".mp4"
+    (UPLOADS / name).write_bytes(s["data"])
+    s["file"] = name
+    return URL_PREFIX + name
+
+
+def _drop_file(name):
+    if name and re.fullmatch(r"[0-9a-f]{32}\.mp4", name):      # only ever a name we made: never a path from anywhere else
+        try:
+            (UPLOADS / name).unlink()
+        except OSError:
+            pass
+
+
+def _mark_on_video(s):
+    """Your own video, marked by hand: the video stays on top, Start/End (or typed times) say where each move is, and each
+    marked part becomes a move with a looping preview. Works for a video of any length: nothing is limited to a first stretch."""
+    st.caption("Play your video (speed it up to skip the talking). Mark where each move starts and ends, or type the times. "
+               "Only those parts are kept. Names, reps and tags come next.")
+    marks = yt_marker.marker(src=_publish_file(s), key="vi_marker_file", marks=s.get("marks", []))
+    if marks != s.get("marks", []):
+        s["marks"] = marks
+        full = s.get("full") or s["length"]
+        segs = [(float(m["start"]), float(min(m["end"], full))) for m in marks if m["start"] < full]
+        new = [g for g in segs if g not in s["clips"]]
+        if new:
+            with st.status("Making a preview of each move...", expanded=True) as status:
+                bar = st.progress(0.0, text="Getting ready")
+                with _temp(s["data"]) as path:
+                    s["clips"].update(_cut_clips(path, new, bar, 0.0, 1.0, "Preview", maxlen=15))
+                status.update(label="Done", state="complete")
+        s["moves"] = [{"id": f"k{a:.0f}_{b:.0f}", "seg": (a, b), "name": f"Move {segmenter.stamp(a)}"} for a, b in segs]
+        s["exact"] = True
+        st.rerun()
+
+
+def _video_mode_box(s):
+    """Automatic cuts, or mark them yourself. A long video starts on 'mark them' (the automatic look only covers 3 minutes).
+    Each way keeps its own list, so switching back and forth loses nothing."""
+    long = (s.get("full") or 0) > segmenter.MAX_SECONDS + 1
+    mode = st.segmented_control("How to split it", ["Automatic cuts", "I'll mark them"],
+                                default="I'll mark them" if long else "Automatic cuts", key="vi_mode") or "Automatic cuts"
+    if mode == "I'll mark them":
+        if s.get("view") != "mark":
+            s["auto_moves"], s["auto_exact"], s["view"] = s["moves"], s.get("exact", False), "mark"
+            s["moves"], s["exact"] = s.get("mark_moves", []), True
+        _mark_on_video(s)
+        s["mark_moves"] = s["moves"]
+        return True
+    if s.get("view") == "mark":
+        s["mark_moves"], s["view"] = s["moves"], "auto"
+        s["moves"], s["exact"] = s.get("auto_moves", s["moves"]), s.pop("auto_exact", False)
+    return False
 
 
 @contextlib.contextmanager
@@ -80,7 +157,7 @@ def page(username, pages):
     s = _s()
     st.button("Playlists", icon=":material/arrow_back:", key="vi_back", on_click=_back)
     st.title("Make a playlist from a video", anchor=False)
-    if s.get("moves") or s.get("kind") == "link":
+    if s.get("moves") or s.get("kind") in ("link", "video"):    # a video with no moves marked yet still shows its player
         _review(username, s)
     else:
         _start(s)
@@ -91,7 +168,7 @@ def _start(s):
     st.caption("Pick a workout video from your phone, or paste a link to a page full of exercises. "
                "We split it into single moves for you. You can change anything before saving.")
     up = st.file_uploader("Your video", type=VIDEO_TYPES, key=f"vi_file{s.get('n', 0)}",
-                          help="Up to about 3 minutes. The video stays on this device and is never uploaded anywhere else.")
+                          help="Up to 100 MB (about 10 to 20 minutes of phone video). For a longer one, paste its YouTube link instead. The video stays on this device and is never uploaded anywhere else.")
     link = st.text_input("Or paste a link", key="vi_link", placeholder="https://...", max_chars=500)
     if s.get("err"):
         st.error(s["err"])
@@ -390,8 +467,13 @@ def _edit_cuts(s, op, i):
 def _review(username, s):
     moves, video, link = s["moves"], s["kind"] == "video", s["kind"] == "link"
     if video:
-        _scan_box(s)
-        _video_times_box(s)
+        if not _video_mode_box(s):          # marking by hand replaces the automatic tools below
+            _scan_box(s)
+            _video_times_box(s)
+        moves = s["moves"]
+        if not moves:
+            st.info("Your moves will show up here as you mark them.")
+            return
     if link and s["link"]["kind"] != "youtube":
         _timestamp_box(s)   # a short reel full of moves: paste where each one is, get one move per part
     if link and s["link"]["kind"] == "youtube":

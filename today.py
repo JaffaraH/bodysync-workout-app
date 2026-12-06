@@ -276,6 +276,16 @@ def plan_view(username, pages):
             if st.session_state[k] not in labels:  # a playlist just made from this day
                 opts, labels = week_plan.options(username), dict(week_plan.options(username))
             st.selectbox(name, [o for o, _ in opts], format_func=lambda o: labels.get(o, "Rest"), key=k)
+            if st.session_state[k] != week_plan.REST:  # a second part for the same day: leg day, then a walk
+                tk = f"wp_then_{d}"
+                if tk not in st.session_state:
+                    st.session_state[tk] = (st.session_state.get("wp_then_draft") or session_data.settings(username).get(
+                        "week_then") or {}).get(str(d))
+                if st.session_state[tk] not in labels or st.session_state[tk] == st.session_state[k]:
+                    st.session_state[tk] = None
+                st.selectbox(f"Then, on {name}", week_plan.then_options(opts, st.session_state[k]),
+                             format_func=lambda o: labels.get(o, "Nothing else"), key=tk, index=None,
+                             placeholder="Then also: add a second part (a walk, a skill...)", label_visibility="collapsed")
             got = week_plan.contents(username, st.session_state[k]) if st.session_state[k] != week_plan.REST else None
             if got:  # plan it fully: see the moves, change them, keep it as your own version of this day
                 names, _, _ = got
@@ -334,6 +344,8 @@ def plan_view(username, pages):
                     st.switch_page(pages["home"])
             elif st.button("Save my week", type="primary", icon=":material/check:", key="wp_save", width="stretch"):
                 week_plan.save(username, chosen)
+                week_plan.save_then(username, {d: st.session_state.get(f"wp_then_{d}") for d in range(7)
+                                               if chosen[str(d)] != week_plan.REST})
                 if skills:
                     days = st.session_state.get("wp_skilldays") or []
                     session_data.save_settings(username, week_skill={str(d): f"sk:{sid}" for d in days})
@@ -344,6 +356,7 @@ def plan_view(username, pages):
                 st.session_state.pop("wp_walk_v", None)
                 session_data.save_settings(username, plan_goal=list(goals), weekly_goal=max(1, n))
                 st.session_state.pop("wp_draft", None)
+                st.session_state.pop("wp_then_draft", None)
                 st.session_state.pop("wp_skilldays_v", None)
                 st.session_state["wp_saved"] = True
                 st.session_state["wp_popup"] = True
@@ -371,6 +384,7 @@ def _edit_day(username, pages, day, key):
     # widget values are forgotten while you're on another page: keep the unsaved week to come back to
     st.session_state["wp_draft"] = {str(d): st.session_state.get(f"wp_{d}", week_plan.REST) for d in range(7)}
     st.session_state["wp_skilldays_v"] = st.session_state.get("wp_skilldays")
+    st.session_state["wp_then_draft"] = {str(d): st.session_state.get(f"wp_then_{d}") for d in range(7)}
     steps = st.session_state.get("wp_walk_steps", "Off")
     st.session_state["wp_walk_v"] = {"steps": int(steps.replace(",", "")) if steps != "Off" else None,
                                      "days": st.session_state.get("wp_walk_days") or []}

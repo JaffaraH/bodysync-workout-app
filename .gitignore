@@ -17,6 +17,9 @@ Thumbs.db
 # Downloaded exercise photos and animations (rebuilt automatically)
 static/exercises/
 
+# a video you picked, kept here only while you mark its moves (deleted when you finish or start over)
+static/uploads/
+
 # Local Streamlit secrets (Google sign-in keys etc.). Never commit.
 .streamlit/secrets.toml
 
