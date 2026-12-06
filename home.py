@@ -52,7 +52,9 @@ def returning(username, pages, sets, lifts, ladders, skills, settings):
     dots = training.week_dots(sets)
     done_days = sum(dots)
 
-    ui.flames(dots)
+    picked_day = ui.flames(dots, tappable=True)
+    if picked_day is not None:
+        _day_dialog(username, pages, picked_day, sets, dots)
     left = max(0, goal - done_days)
     st.html(f'<p class="bs-week"><b>{done_days} of {goal} days</b> this week'
             + (" · goal reached" if not left else f" · {left} to go") + "</p>")
@@ -124,17 +126,65 @@ def walk_card(username, sets):
         st.rerun()
 
 
+@st.dialog(" ")
+def _day_dialog(username, pages, d, sets, dots):
+    """Tap a day in the week row: what is planned, what you did, and one way to change it."""
+    from datetime import timedelta
+
+    day_date = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=d)
+    st.markdown(f"### {week_plan.DAYS[d]}" + (" · today" if d == date.today().weekday() else ""))
+    did = [x for x in sets if x["performed_at"][:10] == day_date.isoformat()]
+    moves = list(dict.fromkeys(x["exercise"].replace("Walk: ", "") for x in did))
+    if moves:
+        st.markdown("**Done:** " + ", ".join(moves[:6]) + ("..." if len(moves) > 6 else ""))
+    plan_title = week_plan.day_title(username, d)
+    if plan_title:
+        st.markdown(f"**Planned:** {plan_title}")
+    elif not moves:
+        st.caption("Nothing planned. A rest day, or add something.")
+    if not week_plan.get(username):
+        if st.button("Plan my week", type="primary", icon=":material/calendar_month:", key="hd_plan", width="stretch"):
+            _open_planner(pages, None)
+        return
+    if plan_title and d == date.today().weekday() and not dots[d] and st.button(
+            "Start", type="primary", icon=":material/play_arrow:", key="hd_start", width="stretch"):
+        week_plan.start(username, pages, week_plan.get(username)[str(d)], d)
+    if st.button("Change this day" if plan_title else "Plan this day", icon=":material/edit_calendar:", key="hd_edit", width="stretch"):
+        _open_planner(pages, d)
+
+
+def _open_planner(pages, day):
+    for k in [k for k in st.session_state if k.startswith("wp_")]:
+        del st.session_state[k]
+    st.session_state["t_phase"] = "plan"
+    if day is not None:
+        st.session_state.update(wp_step=3, wp_day=day, wp_edit=True)
+    ui.to_workout(pages)
+
+
 def plan_prompt(pages):
-    """No plan yet: one quiet row that says what planning gets you."""
-    with st.container(key="home-plan-box"):
-        st.markdown("**Plan your week**")
-        st.caption("Pick your days once. Then this page shows today's workout, ready to start.")
-        if st.button("Plan my week", icon=":material/calendar_month:", key="home_plan"):
-            for k in [k for k in st.session_state if k.startswith("wp_")]:
-                del st.session_state[k]
-            st.session_state["t_phase"] = "plan"
-            ui.to_workout(pages)
+    """No plan yet: one tappable row (the whole row opens the planner)."""
+    opened, _ = ui.tap_row("home-plan", "calendar_month", "Plan your week",
+                           "Pick your days once. Then this page shows today's workout, ready to start.", icon=True)
+    if opened:
+        _open_planner(pages, None)
     st.write("")
+
+
+def _parts(rows):
+    """Today's moves. A short list shows as it is. A long one (an interval walk is 12 parts) becomes one summary line
+    with the full list behind 'See all parts', so the page does not bury what comes next."""
+    if len(rows) <= 5:
+        ui.tracklist(rows)
+        return
+    counts = {}
+    for r in rows:
+        name = r[1]
+        counts[name] = counts.get(name, 0) + 1
+    line = "  ·  ".join(f"{n} × {name}" if n > 1 else name for name, n in counts.items())
+    st.html(f'<p class="bs-week"><b>{len(rows)} parts.</b> {html.escape(line)}</p>')
+    with st.expander(f"See all {len(rows)} parts"):
+        ui.tracklist([(None if len({r[0] for r in rows}) < 3 else r[0], r[1], r[2]) for r in rows])
 
 
 def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=None, mark=None):
@@ -151,6 +201,11 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
     if then:  # a second part follows: leg day, then a walk
         title += f" then {week_plan.label(username, then).replace('Practise: ', '')}"
     ui.hero(kicker, title, meta, img)
+    st.write("")
+    st.html(HOME_CSS)
+    with st.container(key="bs-homestart"):  # the one main action sits right under the picture, before the long list
+        go = st.button(button, type="primary" if primary else "secondary", icon=":material/play_arrow:", key=bkey,
+                       width="stretch")
     if primary and not key.startswith(("walk:", "sk:")):  # same options as every workout card on Home
         def light_start(light):
             st.session_state["t_light"] = light
@@ -158,12 +213,8 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
                 mark()
             week_plan.start(username, pages, key, day)
         _alt_row(username, pages, light_start)
-    ui.tracklist(rows)
+    _parts(rows)
     st.write("")
-    st.html(HOME_CSS)
-    with st.container(key="bs-homestart"):
-        go = st.button(button, type="primary" if primary else "secondary", icon=":material/play_arrow:", key=bkey,
-                       width="stretch")
     if go:
         if mark:
             mark()

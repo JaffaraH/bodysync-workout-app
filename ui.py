@@ -440,10 +440,11 @@ def nav_heading(text):
     st.markdown(f"<div class='bs-nav-h'>{text}</div>", unsafe_allow_html=True)
 
 
-def flames(dots, today=None):
+def flames(dots, today=None, tappable=False):
     """Seven flames for the week (Mon..Sun): filled purple when trained, a glowing outline for today, soft purple
     for days still to come, and a faint outline for days that passed (quiet on purpose).
-    Plain HTML so it stays seven-across on a phone. No streak counter, nothing to 'lose'."""
+    Plain HTML so it stays seven-across on a phone. No streak counter, nothing to 'lose'.
+    tappable=True lays seven invisible buttons over the days and returns the weekday (0-6) that was tapped, else None."""
     today = date.today().weekday() if today is None else today
     names = "MTWTFSS"
     def state(i, hit):  # done / today / coming up / missed (missed is quiet, never red: no guilt)
@@ -454,7 +455,24 @@ def flames(dots, today=None):
         for i, hit in enumerate(dots)
     )
     label = ", ".join(n for n, hit in zip(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], dots) if hit) or "none yet"
-    st.html(f'<div class="bs-flames" role="img" aria-label="Days trained this week: {label}">{cells}</div>')
+    html_ = f'<div class="bs-flames" role="img" aria-label="Days trained this week: {label}">{cells}</div>'
+    if not tappable:
+        st.html(html_)
+        return None
+    full = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    picked = None
+    st.html("<style>.st-key-bs-flame-tap{position:relative}.st-key-bs-flame-tap [data-testid=stHorizontalBlock]{position:absolute;"
+            "inset:0;flex-wrap:nowrap!important;gap:.25rem!important}.st-key-bs-flame-tap [data-testid=stColumn]{min-width:0!important;"
+            "width:auto!important;flex:1 1 0!important}.st-key-bs-flame-tap [data-testid=stElementContainer]:has(.stButton),"
+            ".st-key-bs-flame-tap .stButton,.st-key-bs-flame-tap button{width:100%!important;height:100%!important;min-height:0}"
+            ".st-key-bs-flame-tap button{opacity:0}.st-key-bs-flame-tap [data-testid=stColumn]:has(button:focus-visible){outline:2px solid "
+            "var(--bs-accent-ink);border-radius:12px}</style>")
+    with st.container(key="bs-flame-tap"):
+        st.html(html_)
+        for i, col in enumerate(st.columns(7)):
+            if col.button(full[i], key=f"flame_tap_{i}", help=f"Open {full[i]}"):
+                picked = i
+    return picked
 
 
 # --- Undo: anything the person removes can be brought back for a short while --------------------------------------

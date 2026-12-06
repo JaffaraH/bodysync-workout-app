@@ -1540,9 +1540,12 @@ SESSION_CSS = """
   [data-testid="stImage"] img { max-height: 190px !important; object-fit: contain !important; border-radius: 16px; }
 }
 .st-key-bs-donebar button[kind="primary"] { height: 56px; border-radius: 999px !important; font-size: 1.05rem; }
-.st-key-keep-sess-top [data-testid="stHorizontalBlock"] { justify-content: space-between; }
-.st-key-keep-sess-top [data-testid="stCaptionContainer"] { text-align: right; }
-.st-key-keep-sess-top [data-testid="stColumn"]:nth-child(3) { flex: 0 0 auto !important; }
+.st-key-keep-sess-top[class*="st-key-keep-"] [data-testid="stHorizontalBlock"] { gap: .25rem; }
+.st-key-keep-sess-top[class*="st-key-keep-"] [data-testid="stColumn"]:nth-child(1) { flex: 0 0 5.8rem !important; }
+.st-key-keep-sess-top[class*="st-key-keep-"] [data-testid="stColumn"]:nth-child(2) { flex: 1 1 0 !important; }
+.st-key-keep-sess-top [data-testid="stColumn"]:nth-child(2) * { text-align: center; justify-content: center; }
+.st-key-keep-sess-top[class*="st-key-keep-"] [data-testid="stColumn"]:nth-child(3) { flex: 0 0 2.6rem !important; }
+.st-key-keep-sess-top[class*="st-key-keep-"] [data-testid="stColumn"]:nth-child(4) { flex: 0 0 3.2rem !important; }
 .st-key-keep-sess-top [data-testid="stColumn"]:nth-child(3) button span[data-testid="stIconMaterial"] { font-size: 30px; color: var(--bs-accent-ink); }
 .bs-next { display: flex; align-items: center; gap: .9rem; padding: .8rem 0; border-top: 1px solid rgba(139,92,246,.16); border-bottom: 1px solid rgba(139,92,246,.16); margin: .4rem 0 .6rem; }
 .bs-next img { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; }
@@ -2289,7 +2292,7 @@ def session_view(username, pages=None):
 
     paused = bool(sess.get("paused_at"))
     with st.container(key="keep-sess-top"):
-        a, m, p, b = st.columns([1, 1.2, .5, .8], vertical_alignment="center")
+        a, m, p, b = st.columns([1, 1.4, .4, .6], vertical_alignment="center")
         if a.button("End", icon=":material/close:", key=f"{sess['id']}:end", type="tertiary"):
             _end_dialog(username, done, sess)
         with m:
