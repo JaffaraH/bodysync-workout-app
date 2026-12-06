@@ -164,10 +164,12 @@ def duration(path):
         return 0.0
 
 
-def load_frames(path):
-    """The video as small pictures, uint8 (n, H, W, 3). Empty when it can't be read."""
+def load_frames(path, start=0):
+    """The video as small pictures, uint8 (n, H, W, 3), MAX_SECONDS of it starting at `start` seconds. Empty when it can't
+    be read."""
     try:
-        r = _run(["ffmpeg", "-loglevel", "error", *_SAFE, "-t", str(MAX_SECONDS), "-i", path, "-an",
+        r = _run(["ffmpeg", "-loglevel", "error", *_SAFE, *(["-ss", f"{max(0.0, start):.2f}"] if start else []),
+                  "-t", str(MAX_SECONDS), "-i", path, "-an",
                   "-vf", f"fps={FPS},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
     except (subprocess.TimeoutExpired, OSError):
         return np.zeros((0, H, W, 3), np.uint8)

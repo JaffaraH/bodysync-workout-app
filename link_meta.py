@@ -137,6 +137,29 @@ def player_src(link):
     return src
 
 
+def loop_html(link, height=220):
+    """A tiny web page that plays ONLY the chosen part of a YouTube video, again and again, from its start.
+    (YouTube's own loop=1 setting goes back to second 0 of the whole video, not to the chosen start, so the move never
+    looped properly.) Uses YouTube's IFrame API and jumps back to `start` a moment before `end`. '' when there is no part
+    to loop; the video id and times are cleaned first, so saved data can never put anything else on the page."""
+    if (link or {}).get("kind") != "youtube":
+        return ""
+    src = embed_url("youtube", link.get("url", ""))
+    start, end = _int(link.get("start")), _int(link.get("end"))
+    vid = src.rsplit("/", 1)[1] if src else ""
+    if end <= start or not re.fullmatch(r"[A-Za-z0-9_-]{6,20}", vid):
+        return ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{{margin:0;height:100%;background:#000;overflow:hidden}}#p{{width:100%;height:100%}}</style></head><body>
+<div id="p"></div><script src="https://www.youtube.com/iframe_api"></script><script>
+var S={start},E={end},pl;
+function onYouTubeIframeAPIReady(){{pl=new YT.Player('p',{{videoId:'{vid}',playerVars:{{start:S,end:E,autoplay:1,mute:1,controls:0,
+disablekb:1,rel:0,playsinline:1,modestbranding:1,iv_load_policy:3}},events:{{onReady:function(e){{e.target.mute();e.target.playVideo();}},
+onStateChange:function(e){{if(e.data===0){{pl.seekTo(S,true);pl.playVideo();}}}}}}}});
+setInterval(function(){{if(pl&&pl.getCurrentTime&&pl.getPlayerState&&pl.getPlayerState()===1&&pl.getCurrentTime()>=E-0.3){{pl.seekTo(S,true);}}}},200);}}
+</script></body></html>"""
+
+
 # --- the workout part of a talking video ------------------------------------------------------------------
 def seconds(text):
     """'1:05' -> 65, '1:02:03' -> 3723, '90' -> 90, '1m30s' -> 90. None when it isn't a time."""

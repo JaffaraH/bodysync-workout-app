@@ -118,3 +118,18 @@ def classify(raw: str) -> Link:
     if u.path.lower().endswith(IMAGE_EXT):
         return Link("image", clean, can_embed=True)
     return Link("page", clean, reason="Saved as a link. Add its pictures yourself with Add from pictures.")
+
+
+# Sites whose videos we cannot play, loop or cut inside the app (they forbid it and their players cannot start mid-video).
+# Saying so plainly beats importing a still picture that does not show the move.
+NOT_SUPPORTED = {"pinterest": "Pinterest", "instagram": "Instagram", "facebook": "Facebook", "tiktok": "TikTok"}
+
+
+def unsupported_message(kind):
+    """The 'no' for a link we cannot turn into moves, with the way that does work. '' for anything we can handle."""
+    site = NOT_SUPPORTED.get(kind)
+    if not site:
+        return ""
+    return (f"{site} doesn't let other apps play or cut its videos, so I can't make moves from this link. "
+            "What works: screen-record the video on your phone and upload that recording here (pick it at the top). "
+            "Then you can cut out each move.")

@@ -5,15 +5,23 @@
     "level": "intermediate",
     "mechanic": "compound",
     "equipment": "body only",
-    "primaryMuscles": ["shoulders"],
-    "secondaryMuscles": ["triceps", "chest"],
+    "primaryMuscles": [
+      "shoulders"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "chest"
+    ],
     "instructions": [
       "Start in an upside-down V: hands and feet on the floor, hips high, head between your arms.",
       "Bend your elbows and lower the top of your head toward the floor between your hands.",
       "Press the floor away to straighten your arms and return to the V."
     ],
     "category": "strength",
-    "images": ["wger/pike-push-up/0.jpg", "wger/pike-push-up/1.jpg"],
+    "images": [
+      "wger/pike-push-up/0.jpg",
+      "wger/pike-push-up/1.jpg"
+    ],
     "id": "wger-pike-push-up",
     "credit": {
       "source": "wger.de",
@@ -23,5 +31,30 @@
       "url": "https://wger.de/en/exercise/454/view/",
       "changes": "Split into two positions and animated"
     }
+  },
+  {
+    "name": "Dead Hang",
+    "force": "pull",
+    "level": "beginner",
+    "mechanic": "isolation",
+    "equipment": "body only",
+    "primaryMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "lats",
+      "shoulders"
+    ],
+    "instructions": [
+      "Hold a pull-up bar with both hands, a little wider than your shoulders.",
+      "Let your body hang with straight arms and your shoulders slightly pulled down.",
+      "Hold still, breathing normally, and come down before your grip gives out. Use a step to get up and down."
+    ],
+    "category": "strength",
+    "images": [
+      "Pullups/0.jpg",
+      "Pullups/0.jpg"
+    ],
+    "id": "extra-dead-hang"
   }
 ]

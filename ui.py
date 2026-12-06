@@ -1,6 +1,7 @@
 """Small shared UI helpers so every page behaves the same way."""
 import contextlib
 import html
+import zlib
 import re
 from datetime import date
 
@@ -479,8 +480,11 @@ def link_demo(ex, height=220):
     if not link:
         return False
     import link_meta
-    src = link_meta.player_src(link)
-    if src:
+    loop = link_meta.loop_html(link, height)
+    src = "" if loop else link_meta.player_src(link)
+    if loop:    # a chosen part of a YouTube video: loops from its own start (the plain URL loop restarts the whole video)
+        st.components.v1.html(loop, height=height)
+    elif src:
         (st.iframe if hasattr(st, "iframe") else st.components.v1.iframe)(src, height=height)
     else:
         st.link_button(f"Open on {link.get('kind', 'the site').title()}", link.get("url", ""), icon=":material/open_in_new:",
@@ -634,6 +638,8 @@ TAB_CSS = """
    hidden menu: NN/g), and no collapsed sidebar behind a ">>" button. Laptop: the sidebar does this job. Pages in focus mode (onboarding, a live workout) skip it. */
 .st-key-bs-tabbar { display: none !important; }
 @media (min-width: 1024px) { .st-key-bs-more { display: none !important; } }
+/* laptop: messages ("Saved ...", a new best) appear in the middle of the screen, where the eyes are, not in the far corner */
+@media (min-width: 1024px) { [data-testid="stToastContainer"] { left: 50% !important; right: auto !important; transform: translateX(-50%); align-items: center; } }
 .st-key-bs-more [data-testid="stPageLink"] a { padding: .7rem .2rem; border-bottom: 1px solid rgba(139,92,246,.14); border-radius: 0; }
 @media (max-width: 1023px) {
   header[data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none !important; }
@@ -742,6 +748,11 @@ TAP_CSS = """<style>
 .bs-tapimg { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; display: block; background: rgba(139,92,246,.10); }
 .bs-tapimg.ic { display: grid; place-items: center; font-family: 'Material Symbols Rounded'; font-size: 28px; color: var(--bs-accent-ink); }
 </style>"""
+
+
+def row_key(exercise):
+    """A widget-key part that is different for every exercise, even two custom ones saved with the same id (older saves)."""
+    return f"{exercise.get('id', '')}-{zlib.crc32((exercise.get('name') or '').encode()) & 0xffffffff:08x}"
 
 
 def tap_row(key, img, title, detail, kicker="", kicker_state="", action=None, icon=None, end=None, end_on=False):

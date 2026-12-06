@@ -112,6 +112,8 @@ def _find(s, up, link):
     k = video_links.classify(link)
     if k.kind == "rejected":
         s["err"] = k.reason
+    elif video_links.unsupported_message(k.kind):
+        s["err"] = video_links.unsupported_message(k.kind)      # Pinterest / Instagram / ...: say no, and say what works
     elif k.kind in _SOCIAL:
         _find_link(s, k)
     elif k.kind == "image":
@@ -205,7 +207,8 @@ def _video_times_box(s):
                            placeholder="0:06 - 0:09 Squat\n0:10 - 0:14 Lunge")
         a, b = st.columns(2)
         if a.button("Cut these", key="vi_vtimes_go", width="stretch"):
-            wins = [(x, min(y, s["length"]), lab) for x, y, lab in link_meta.ranges(txt) if x < s["length"]]
+            full = s.get("full") or s["length"]      # anywhere in the whole video, not only the part that was looked at
+            wins = [(x, min(y, full), lab) for x, y, lab in link_meta.ranges(txt) if x < full]
             if not wins:
                 st.warning("I couldn't find parts inside this video. Each line needs two times, like 0:06 - 0:09.")
             else:
@@ -235,8 +238,8 @@ def _marks_to_moves(s, marks):
 def _watch_and_tap(s):
     """YouTube: the person plays the video at their own speed and taps where each workout move starts and ends. Every tap
     pair becomes a move that will play only that part, silently, on a loop. Nothing else of the video is kept."""
-    st.caption("Play the video (speed it up to skip the talking). Tap **Add this move** whenever a move starts. "
-               "Each tap keeps a short silent loop of just that move.")
+    st.caption("Play the video (speed it up to skip the talking). Mark where each move starts and ends, or type the times. "
+               "Only those parts are kept, each as a short silent loop.")
     marks = yt_marker.marker(video_id=video_links.classify(s["link"]["url"]).video_id, key="vi_marker")
     if marks != s.get("last_marker"):   # the person tapped something: rebuild the move list from the taps
         s["last_marker"] = marks
@@ -311,38 +314,70 @@ def _find_video(s, up):
     if not segmenter.sniff(data[:16]):
         s["err"] = "That doesn't look like a video file. Try an MP4 or MOV."
         return
+    _scan(s, data, 0.0)
+
+
+def _scan(s, data, offset):
+    """Look for the moves in MAX_SECONDS of the video starting at `offset` seconds (0 for the first look). A long video is
+    never cut off for good: the automatic look covers one stretch, and the person can look at any other stretch, or type
+    exact times anywhere in the whole video. Times are always the video's own clock (s['base'] = where this look began)."""
     with st.status("Opening your video...", expanded=True) as status:
         # One bar for the whole job. Opening and watching are single steps we cannot measure, so they get a fixed share
         # and a plain name; the previews (the slow part) move the bar one move at a time.
         bar = st.progress(0.0, text="Step 1 of 3: opening your video")
         with _temp(data) as path:
-            length = segmenter.duration(path)
-            if length < 1.5:
+            full = segmenter.duration(path)
+            if full < 1.5:
                 status.update(label="Couldn't read that video", state="error")
                 s["err"] = "That video couldn't be read, or it is too short. Try another one."
                 return
+            if offset >= full - 1.5:
+                status.update(label="That's past the end of the video", state="error")
+                s["err"] = f"The video is only {segmenter.stamp(full)} long. Pick an earlier time."
+                return
             bar.progress(0.1, text="Step 2 of 3: watching for where one move ends and the next begins")
-            frames = segmenter.load_frames(path)
+            frames = segmenter.load_frames(path, offset)
             cuts = segmenter.detect(frames)
-            length = min(length, segmenter.MAX_SECONDS)
-            segs = segmenter.segments(cuts, length)
+            window = min(full - offset, segmenter.MAX_SECONDS)
+            segs = [(a + offset, b + offset) for a, b in segmenter.segments(cuts, window)]
             clips = _cut_clips(path, segs, bar, 0.5, 0.5, f"Found {len(segs)} move{'s' if len(segs) != 1 else ''}. Step 3 of 3: preview")
         bar.progress(1.0, text="All done")
         status.update(label="Done", state="complete")
-    s.update(kind="video", data=data, length=length, cuts=cuts, clips=clips)
+    s.update(kind="video", data=data, length=window, base=offset, full=full, cuts=cuts, clips=clips)
+    s["gen"] = s.get("gen", 0) + 1     # new move ids: the old cards' names and ticks belong to the old look
     _video_moves(s)
 
 
 def _video_moves(s):
     """Rebuild the move list from the current cuts. Previews already made are reused; new ones are cut on demand."""
     s["exact"] = False
-    segs = segmenter.segments(s["cuts"], s["length"])
+    base = s.get("base", 0.0)
+    segs = [(a + base, b + base) for a, b in segmenter.segments(s["cuts"], s["length"])]
     missing = [g for g in segs if g not in s["clips"]]
     if missing:
         with _temp(s["data"]) as path:
             for g in missing:
                 s["clips"][g] = segmenter.clip_gif(path, *g)
     s["moves"] = [{"id": f"v{g[0]:.2f}", "seg": g, "name": f"Move {segmenter.stamp(g[0])}"} for g in segs]
+
+
+def _scan_box(s):
+    """A video longer than the automatic look (3 minutes): say which stretch was looked at, and let the person look at another."""
+    full, base, window = s.get("full", 0), s.get("base", 0.0), s.get("length", 0)
+    if full <= segmenter.MAX_SECONDS + 1:
+        return
+    st.caption(f"Your video is {segmenter.stamp(full)} long. The automatic cuts looked at {segmenter.stamp(base)} to "
+               f"{segmenter.stamp(base + window)}. Want moves from another part?")
+    with st.container(key="keep-scan"):
+        a, b = st.columns([3, 2], vertical_alignment="bottom")
+        at = a.text_input("Look from (like 12:30)", key="vi_scan_at", placeholder=segmenter.stamp(min(base + window, full - 5)))
+        if b.button("Find moves", key="vi_scan_go", width="stretch"):
+            sec = link_meta.seconds(at) if at.strip() else base + window
+            if sec is None or sec < 0:
+                st.warning("Type a time like 12:30.")
+            else:
+                _scan(s, s["data"], float(sec))
+                st.rerun()
 
 
 # --- step 2: review and save ---------------------------------------------------------------------------
@@ -355,6 +390,7 @@ def _edit_cuts(s, op, i):
 def _review(username, s):
     moves, video, link = s["moves"], s["kind"] == "video", s["kind"] == "link"
     if video:
+        _scan_box(s)
         _video_times_box(s)
     if link and s["link"]["kind"] != "youtube":
         _timestamp_box(s)   # a short reel full of moves: paste where each one is, get one move per part
@@ -441,6 +477,26 @@ def _tag_editor(m, s):
                      key=f"vi_eq_{m['id']}")
         st.multiselect("Your own tags", sorted(set(ed.all_tags()) | set(s.get("tags", []))), key=f"vi_tg_{m['id']}",
                        accept_new_options=True, max_selections=8, placeholder="e.g. warm-up, home, quick")
+        if len(s.get("moves", [])) > 1:   # one choice for the whole video: no need to repeat it on every move
+            st.button("Use these for every move", key=f"vi_all_{m['id']}", icon=":material/done_all:", type="tertiary",
+                      on_click=_tags_to_all, args=(s, m, t))
+
+
+def _tags_to_all(s, m, t):
+    """Copy this move's muscle, equipment and own tags onto every other move (a button callback, so the other cards show
+    the new values on the next run). A muscle that was never picked is not copied, so nothing gets blanked."""
+    ss = st.session_state
+    mu = ss.get(f"vi_mu_{m['id']}", t["muscle"] or None)
+    eq = ss.get(f"vi_eq_{m['id']}", t["equipment"])
+    tg = list(ss.get(f"vi_tg_{m['id']}") or [])
+    for o in s.get("moves", []):
+        if o["id"] == m["id"]:
+            continue
+        if mu:
+            ss[f"vi_mu_{o['id']}"] = mu
+        ss[f"vi_eq_{o['id']}"] = eq
+        ss[f"vi_tg_{o['id']}"] = tg
+    st.toast("Applied to every move", icon=":material/check_circle:")
 
 
 def _unique(name, taken):

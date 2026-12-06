@@ -5,6 +5,7 @@ and end position), so we download them on first view and stitch them into a
 small looping GIF.
 """
 import re
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -54,8 +55,15 @@ def _by_name():
     return {e["name"]: e for e in load_exercises()}
 
 
+@st.cache_data
+def _by_lower_name():
+    return {e["name"].lower(): e for e in load_exercises()}
+
+
 def find_exercise(name):
-    return custom_by_name().get(name) or _by_name().get(name)
+    """The exercise with this name: yours first, then the library. Capitals don't matter for the library ('Arm circles' finds
+    'Arm Circles'), so a skill's warm-up list and the library never miss each other over a capital letter."""
+    return custom_by_name().get(name) or _by_name().get(name) or _by_lower_name().get((name or "").strip().lower())
 
 
 # --- exercises people create themselves ---------------------------------------------------------------
@@ -139,7 +147,9 @@ def make_custom(name, muscle, equipment, hold, steps, photos, keep_demo=None, ta
         img.save(buf, "JPEG", quality=72)
         pics.append(base64.b64encode(buf.getvalue()).decode())
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "exercise"
-    return {"name": name, "id": f"custom-{slug}", "custom": True, "hold": bool(hold),
+    # the id carries a short code of the full name: "Push-up" and "push up!" make the same slug but are different exercises,
+    # and two rows with one id crashed the pickers (duplicate widget key)
+    return {"name": name, "id": f"custom-{slug}-{zlib.crc32(name.encode()) & 0xffffffff:08x}", "custom": True, "hold": bool(hold),
             "primaryMuscles": [muscle] if muscle else [], "secondaryMuscles": [], "equipment": equipment or "body only",
             "category": "strength", "level": "beginner",
             "instructions": [x.strip() for x in steps.splitlines() if x.strip()], "photos": pics, "images": [], **({"demo": demo} if demo else {}),
@@ -171,7 +181,7 @@ def _custom_media(exercise, size=None, labels=False):
     pics = exercise.get("photos") or []
     if not pics:
         return None
-    key = (exercise["id"], size, labels, len(pics), bool(exercise.get("demo")))
+    key = (exercise["id"], exercise.get("name"), size, labels, len(pics), bool(exercise.get("demo")), len(exercise.get("demo") or ""))   # name too: older saves can share an id
     cache = st.session_state.setdefault("_custom_media", {})
     if key in cache:
         return cache[key]

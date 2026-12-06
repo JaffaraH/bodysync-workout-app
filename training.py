@@ -421,3 +421,14 @@ def alternatives(name, exercises, n=3, avoid=(), hold=False):
         if len(picked) == n:
             break
     return picked
+
+
+def plausible_minutes(actual, estimate):
+    """The minutes to suggest when a workout is finished. The clock can be wrong: a workout left open overnight, or for days,
+    would be saved as thousands of minutes. When the clock says far more than the plan could take (over 3 times the
+    estimate, or over 6 hours), suggest the estimate instead. Returns (minutes, clock_was_off). Always 1 to 600."""
+    actual = max(0, int(actual or 0))
+    estimate = max(1, int(estimate or 0)) if estimate else 0
+    off = actual > 360 or bool(estimate and actual > max(120, 3 * estimate))
+    mins = estimate if (off and estimate) else min(actual, 360) if off else actual
+    return max(1, min(600, mins or 1)), off

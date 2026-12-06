@@ -203,7 +203,7 @@ def _step_pick(username, s):
             letter = first
             st.markdown(f'<div class="bs-letter">{html.escape(letter)}</div>', unsafe_allow_html=True)   # a custom name can start with '<'
         on = e["name"] in picked
-        opened, _ = ui.tap_row(f"pb-{e['id']}", minis.get(e["name"]), e["name"], exercise_picker.describe(e),
+        opened, _ = ui.tap_row(f"pb-{ui.row_key(e)}", minis.get(e["name"]), e["name"], exercise_picker.describe(e),
                                end="check_circle" if on else "add_circle", end_on=on)
         if opened:
             if on:
@@ -275,6 +275,12 @@ def _step_list(username, s):
             if x.button("", key=f"pb_rm_{i}", icon=":material/close:", help=f"Remove {name}"):
                 s["picked"].remove(name)
                 st.rerun()
+        if ex and ex.get("custom"):   # your own exercise: switch between counting reps and counting seconds right here
+            kind = st.segmented_control("Counted in", ["Reps", "Seconds"], default="Seconds" if hold else "Reps",
+                                        key=f"pb_k_{name}", label_visibility="collapsed")
+            if kind and (kind == "Seconds") != hold:
+                _set_kind(username, s, name, kind == "Seconds")
+                st.rerun()
         with st.container(key=f"keep-pb-amt-{i}"):
             a, b = st.columns(2)
             sets = int(a.number_input("Sets", 1, 10, int(sets), key=f"pb_s_{name}"))
@@ -315,6 +321,19 @@ def _step_list(username, s):
         if st.button(label, type="primary", icon=":material/check:",
                      key="pb_save", width="stretch", disabled=not total or taken):
             _save(username, s, clean, [minis.get(n) for n in s["picked"]])
+
+
+def _set_kind(username, s, name, seconds):
+    """Count one of your own exercises in seconds (a hold) or reps, for good: saved on the exercise, so every playlist and
+    workout that uses it counts the same way. Its amount here goes back to a sensible default for the new unit."""
+    import exercise_data as ed
+
+    items = [{**e, "hold": bool(seconds)} if e["name"] == name else e for e in ed.custom_list()]
+    session_data.save_settings(username, custom_exercises=items)
+    ed.set_custom(items)
+    s["amt"][name] = [3, 30] if seconds else [3, 10]
+    for k in (f"pb_s_{name}", f"pb_r_{name}"):   # the number boxes remember their old value by key
+        st.session_state.pop(k, None)
 
 
 def _move(s, i, d):

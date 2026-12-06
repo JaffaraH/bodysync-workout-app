@@ -57,4 +57,13 @@ assert sg.clip_gif(str(tmp / "missing.mp4"), 0, 3) == b""
 
 d = sg.save_temp(a.read_bytes()); assert d.endswith(".mp4") and Path(d).exists(); sg.discard(d); sg.discard(d)
 assert not Path(d).exists()
+
+# a long video: the look can start anywhere (load_frames start=), so nothing past the first 3 minutes is out of reach
+two = tmp / "two.mp4"      # 4 s red, then 4 s blue
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x112:d=4:r=12", "-f", "lavfi", "-i",
+                "color=c=blue:s=64x112:d=4:r=12", "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-pix_fmt", "yuv420p", str(two)], check=True)
+first, later = sg.load_frames(str(two)), sg.load_frames(str(two), start=4)
+assert first[0, 0, 0, 0] > 150 and later[0, 0, 0, 2] > 150 and later[0, 0, 0, 0] < 80      # red at the start, blue from 4 s
+assert 40 <= len(later) <= 52 and len(sg.load_frames(str(two), start=100)) == 0           # past the end: nothing, no crash
+assert len(sg.load_frames(str(two), start=-5)) == len(first)                              # a negative start is just the start
 print("all passed")

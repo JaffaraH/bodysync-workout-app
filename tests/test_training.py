@@ -167,6 +167,18 @@ def test_kind_of_knows_holds_and_walks():
     assert t.kind_of("Barbell Squat") == "reps"
 
 
+def test_plausible_minutes():
+    assert t.plausible_minutes(35, 40) == (35, False)             # a normal workout keeps its real time
+    assert t.plausible_minutes(13708, 25) == (25, True)           # left open for days: the plan's estimate, flagged
+    assert t.plausible_minutes(13708, 0) == (360, True)           # no estimate: capped, flagged
+    assert t.plausible_minutes(0, 20) == (1, False)               # never zero
+    assert t.plausible_minutes(150, 20) == (20, True)             # far above what the plan could take
+    assert t.plausible_minutes(100, 40) == (100, False)           # long but plausible: left alone
+    assert t.plausible_minutes(None, None) == (1, False)
+    assert t.plausible_minutes(-5, 30) == (1, False)
+    assert 1 <= t.plausible_minutes(10**9, 10**9)[0] <= 600
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

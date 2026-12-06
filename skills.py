@@ -646,7 +646,8 @@ def practice_view(username, lad):
 
     if p["stage"] == "warmup":
         st.html('<div class="sk-step">Warm up</div><div class="sk-target">About 2 minutes. Easy, not tiring.</div>')
-        ui.tracklist([(None, w["name"], w["how"]) for w in (lad.get("warmup") or GENERIC_WARMUP)])
+        # a picture for each warm-up move that is in the library (Arm Circles, Wrist Circles...); an icon only when it is not
+        ui.tracklist([(mini_url(find_exercise(w["name"])), w["name"], w["how"]) for w in (lad.get("warmup") or GENERIC_WARMUP)])
         with st.container(key="bs-donebar"):
             st.button("I'm warm. Next", type="primary", icon=":material/arrow_forward:", key="skp_warm",
                       on_click=_next_stage, args=(lad,), width="stretch")

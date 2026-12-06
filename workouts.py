@@ -32,7 +32,7 @@ def _go(section):
 @st.fragment
 def _save_button(username, exercise, prefix):
     """Reruns only this button, so saving never re-renders the whole page."""
-    name, ex_id = exercise["name"], exercise["id"]
+    name, ex_id = exercise["name"], ui.row_key(exercise)
     undo_key = f"undo_{ex_id}"
     if name in session_data.saved_workouts(username):
         if st.button("Saved", icon=":material/check:", key=f"{prefix}_rm_{ex_id}", help="Click to remove from saved"):
@@ -92,15 +92,15 @@ def _add_to_playlist(username, exercise, prefix, pages):
     with st.popover("Add to playlist", icon=":material/playlist_add:"):
         mine = session_data.routines(username)
         if mine:
-            pick = st.selectbox("Your playlists", mine, key=f"{prefix}_pl_{exercise['id']}")
+            pick = st.selectbox("Your playlists", mine, key=f"{prefix}_pl_{ui.row_key(exercise)}")
             have = {i["workout_name"] for i in session_data.routine_items(username, pick)}
             if name in have:
                 st.caption(f"Already in {pick}.")
-            elif st.button(f"Add to {pick}", type="primary", key=f"{prefix}_pladd_{exercise['id']}", width="stretch"):
+            elif st.button(f"Add to {pick}", type="primary", key=f"{prefix}_pladd_{ui.row_key(exercise)}", width="stretch"):
                 hold = training.kind_of(name) == "hold"
                 session_data.add_routine(username, pick, [name], 3, 30 if hold else 10, 0)
                 st.toast(f"Added {name} to {pick}", icon=":material/check_circle:")
-        if st.button("New playlist with this", icon=":material/add:", key=f"{prefix}_plnew_{exercise['id']}",
+        if st.button("New playlist with this", icon=":material/add:", key=f"{prefix}_plnew_{ui.row_key(exercise)}",
                      width="stretch"):
             playlist_builder.start(username, picked=[name])
             st.switch_page(pages["lifts"])

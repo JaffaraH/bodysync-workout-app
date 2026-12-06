@@ -37,4 +37,25 @@ for bad in ["", "   ", "javascript:alert(1)", "file:///etc/passwd", "data:text/h
             "http://[::1]/", "http://intranet/x", "https://user:pw@evil.com/", "https://a.com/ b", "x" * 3000]:
     assert classify(bad).kind == "rejected", bad
 assert classify(None).kind == "rejected"
+
+# Pinterest / Instagram / Facebook / TikTok videos: a plain "no" that names the way that works; YouTube and pages are not refused
+import video_links as vl  # noqa: E402
+for k in ("pinterest", "instagram", "facebook", "tiktok"):
+    m = vl.unsupported_message(k)
+    assert "screen-record" in m and k.capitalize() in m.replace("Tiktok", "TikTok").replace("TikTok", "Tiktok"), (k, m)
+for k in ("youtube", "page", "image", "rejected", "", None):
+    assert vl.unsupported_message(k) == "", k
+
+# the loop page: a chosen YouTube part loops from its own start; anything else gets no page; nothing odd can reach the page
+import link_meta as _lm  # noqa: E402
+_h = _lm.loop_html({"kind": "youtube", "url": "https://www.youtube.com/watch?v=I86k4ZuGJc0", "start": 273, "end": 275})
+assert "var S=273,E=275" in _h and "'I86k4ZuGJc0'" in _h and "seekTo(S" in _h and "mute" in _h
+assert _lm.loop_html({"kind": "youtube", "url": "https://youtu.be/I86k4ZuGJc0", "start": 5, "end": 5}) == ""      # no part chosen
+assert _lm.loop_html({"kind": "youtube", "url": "https://youtu.be/I86k4ZuGJc0", "start": 9, "end": 3}) == ""      # backwards
+assert _lm.loop_html({"kind": "pinterest", "url": "https://pin.it/x", "start": 1, "end": 9}) == ""
+assert _lm.loop_html({"kind": "youtube", "url": "javascript:alert(1)", "start": 1, "end": 9}) == ""
+assert "alert" not in _lm.loop_html({"kind": "youtube", "url": "https://www.youtube.com/watch?v=I86k4ZuGJc0", "start": "1);alert(1);(", "end": "9"})   # text is never put on the page, only whole numbers
+assert _lm.loop_html(None) == "" and _lm.loop_html({}) == ""
+_h2 = _lm.loop_html({"kind": "youtube", "url": "https://www.youtube.com/watch?v=I86k4ZuGJc0", "start": "7", "end": 1e9})
+assert "alert" not in _h2
 print("all passed")

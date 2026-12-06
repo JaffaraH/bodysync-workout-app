@@ -952,11 +952,13 @@ def _done_set(uid, i):
     import gifs
     gifs.new_round("rest")
     sess["last_done"] = {"uid": uid, "i": i}
+    ui.to_top()   # the rest timer and the next set are at the top of the page: never leave a laptop scrolled halfway down
     session_data.save_live(st.session_state["username"], sess)  # kept even if the phone sleeps or the page reloads
 
 
 def _skip_rest():
     st.session_state["sess"].pop("rest", None)
+    ui.to_top()
 
 
 def _add_rest(secs):
@@ -1223,7 +1225,7 @@ def _paused_view(username, sess, cur, done, total):
             st.rerun()
         if b.button("End workout", icon=":material/flag:", key=f"{sess['id']}:pend", width="stretch"):
             _resume(sess)
-            _end_dialog(username, done)
+            _end_dialog(username, done, sess)
 
 
 @st.fragment(run_every=1)
@@ -1535,7 +1537,9 @@ def _set_panel(sess, item):
         st.caption(note)
         st.markdown("\n".join(f"{n}. {t}" for n, t in enumerate(formtips.steps(_media_name(item)), 1)))
     side = " each side" if hold and (_per_side(name) or item["lift"].get("per_side")) else ""
-    aim = (f"{sug['reps']} second hold{side}" if hold
+    tgt_key = f"{sid}:{uid}:{i}:tgt"       # a hold's target seconds: the person can change it, and the clock follows
+    hold_secs = int(st.session_state.get(tgt_key) or sug["reps"])
+    aim = (f"{hold_secs} second hold{side}" if hold
            else f"{sug['reps']}+ reps" + ("" if bw or not row["w"] else f" at {training.fmt_weight(training.from_unit(row['w'], unit), unit)}"))
     target = targets.move(_media_name(item)) or targets.move(name)
     st.html(f'<div class="bs-now"><div class="nm">{html.escape(name)}</div>'
@@ -1545,7 +1549,10 @@ def _set_panel(sess, item):
     value_key = f"{sid}:{uid}:{i}:r"
     if hold:
         st.session_state.setdefault(value_key, int(row["r"]))
-        _hold_clock(f"{sid}:{uid}:{i}:clock", int(sug["reps"]), value_key)
+        _hold_clock(f"{sid}:{uid}:{i}:clock", hold_secs, value_key)
+        with st.container(key="bs-big"):
+            st.number_input("Hold for (seconds)", 5, 600, int(sug["reps"]), 5, key=tgt_key,
+                            help="Change it any time: the clock above counts down from this.")
     if not hold:  # a hold is logged by its clock; reps (and weight) are typed
         with st.container(key="bs-big"):
             c = st.columns(2 if not bw else 1)
@@ -1602,7 +1609,7 @@ def _plan_list(sess, cur):
 
 
 @st.dialog("End this workout?")
-def _end_dialog(username, done):
+def _end_dialog(username, done, sess):
     if done:
         st.write(f"You've logged {done} set{'s' if done != 1 else ''}. Finish to save them, or keep going.")
         if st.button("Finish and save", type="primary", key="t_end_finish", width="stretch"):
@@ -1733,7 +1740,7 @@ def _add_dialog(username, sess):
     for e in shown:
         on = e["name"] in have
         locked = on and any(r["d"] for r in have[e["name"]]["rows"])
-        opened, _ = ui.tap_row(f"pa-{e['id']}", minis.get(e["name"]), e["name"], exercise_picker.describe(e),
+        opened, _ = ui.tap_row(f"pa-{ui.row_key(e)}", minis.get(e["name"]), e["name"], exercise_picker.describe(e),
                                end="check_circle" if on else "add_circle", end_on=on)
         if opened and not locked:
             if on:
@@ -1830,7 +1837,7 @@ def session_view(username, pages=None):
     with st.container(key="keep-sess-top"):
         a, m, p, b = st.columns([1, 1.2, .5, .8], vertical_alignment="center")
         if a.button("End", icon=":material/close:", key=f"{sess['id']}:end", type="tertiary"):
-            _end_dialog(username, done)
+            _end_dialog(username, done, sess)
         with m:
             _elapsed_clock()
         if not paused:
@@ -1993,7 +2000,7 @@ def _finish(username, sess):
     feels.update({i["exercise"]: i["feel"] for i in sess["items"] if i.get("feel") and _done_rows(i, unit)})
     if feels != session_data.settings(username).get("feels", {}):
         session_data.save_settings(username, feels=feels)
-    minutes = max(1, round(_workout_seconds(sess) / 60))  # time training, not counting pauses
+    minutes = int(sess.get("minutes_override") or 0) or training.plausible_minutes(_workout_seconds(sess) / 60, _session_minutes(sess))[0]
     week, _ = training.streak_summary(session_data.all_sets(username))
     # how special was today? quiet by default, expressive when earned
     tier = "big" if (first_ever or milestones or len(prs) >= 2) else "pr" if prs else "none"

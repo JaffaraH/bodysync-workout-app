@@ -210,7 +210,7 @@
           "kind": "hold",
           "sets": 3,
           "target": 20,
-          "library": "Pullups",
+          "library": "Dead Hang",
           "how": "Hang from a bar with straight arms and your shoulders slightly pulled down. Use a step to get up and down, and come down before your grip gives out."
         },
         {

@@ -1,79 +1,128 @@
 <!doctype html>
 <!-- "Watch and tap": a YouTube player with big buttons to mark where each workout move starts and ends.
      The person watches (at 1x, 1.5x or 2x, skipping the talking) and taps; we send back [{start, end}] seconds.
+     Every time can also be TYPED: the two boxes next to the buttons (and the boxes on each saved move) take m:ss, so a
+     tap that landed a second off is fixed by changing one number, not by starting over. Removing a move can be undone.
      Nothing from the video is downloaded: this is YouTube's own embedded player (its IFrame API).
      Streamlit component protocol, written by hand so no build step is needed:
        -> {type:"streamlit:componentReady", apiVersion:1}    <- {type:"streamlit:render", args:{video_id, marks}}
        -> {type:"streamlit:setComponentValue", value, dataType:"json"}   -> {type:"streamlit:setFrameHeight", height} -->
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  :root { color-scheme: light dark; --p:#7C3AED; }
+  :root { color-scheme: light dark; --p:#7C3AED; --pink:#DB2777; }
   body { margin:0; font:15px Inter,system-ui,sans-serif; color:#1B1740; }
-  @media (prefers-color-scheme: dark) { body { color:#EDEBFF; } .chip { background:#1f1c3d !important; } }
+  @media (prefers-color-scheme: dark) { body { color:#EDEBFF; } .chip { background:#1f1c3d !important; } input { background:#15122b !important; } }
   #player { width:100%; aspect-ratio:16/9; border-radius:14px; overflow:hidden; background:#000; }
-  .row { display:flex; gap:8px; margin-top:8px; }
-  button { flex:1; border:1px solid #DDD6FE; background:transparent; color:inherit; border-radius:12px; padding:10px 6px; font:inherit; font-weight:600; }
+  .row { display:flex; gap:8px; margin-top:8px; align-items:stretch; }
+  button { flex:1; border:1px solid #DDD6FE; background:transparent; color:inherit; border-radius:12px; padding:10px 6px; font:inherit; font-weight:600; cursor:pointer; }
   button.on { background:var(--p); color:#fff; border-color:var(--p); }
-  #mark { width:100%; margin-top:8px; padding:16px 8px; font-size:17px; background:var(--p); color:#fff; border:0; }
-  #mark.end { background:#DB2777; }
-  .chip { display:flex; align-items:center; justify-content:space-between; margin-top:6px; padding:8px 12px; border-radius:12px; background:#EDE9FE; }
-  .chip button { flex:none; border:0; padding:2px 10px; font-size:18px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .go { background:var(--p); color:#fff; border:0; padding:14px 8px; font-size:16px; }
+  .go.end { background:var(--pink); }
+  .field { flex:1; display:flex; flex-direction:column; font-size:12px; opacity:.85; gap:3px; }
+  input { width:100%; box-sizing:border-box; border:1px solid #DDD6FE; border-radius:10px; padding:9px 8px; font:inherit; font-size:16px; text-align:center; background:#fff; color:inherit; }
+  input.bad { border-color:var(--pink); }
+  .chip { margin-top:8px; padding:10px 12px; border-radius:12px; background:#EDE9FE; }
+  .chip .top { display:flex; align-items:center; justify-content:space-between; font-weight:650; }
+  .chip .top button { flex:none; border:0; padding:2px 10px; font-size:18px; }
+  .chip .row { margin-top:6px; }
+  .chip .play { flex:none; padding:8px 12px; }
+  .undo { margin-top:8px; padding:10px 12px; border-radius:12px; background:#FEF3C7; color:#78350F; display:flex; justify-content:space-between; align-items:center; }
+  .undo button { flex:none; border:0; background:transparent; color:#78350F; text-decoration:underline; padding:0 4px; }
   small { opacity:.7; display:block; margin-top:8px; }
 </style></head>
 <body>
 <div id="player"></div>
 <div class="row"><button data-s="1" class="on">1x</button><button data-s="1.5">1.5x</button><button data-s="2">2x</button>
   <button id="back">-10s</button><button id="fwd">+10s</button></div>
-<button id="mark">Add this move</button>
-<div class="row" id="lenrow"><button data-l="5">5 s loop</button><button data-l="10" class="on">10 s loop</button><button data-l="20">20 s loop</button>
-  <button id="precise">I'll mark the end</button></div>
-<small id="hint">Watch (2x skips the talking). When the instructor starts showing a move, tap <b>Add this move</b>: we keep a short
-  silent loop of just that move, so you do it at your own pace.</small>
+
+<div class="row">
+  <button class="go" id="setstart">Start here</button>
+  <button class="go end" id="setend">End here</button>
+</div>
+<div class="row">
+  <label class="field">Starts at<input id="st" inputmode="numeric" placeholder="0:00" autocomplete="off"></label>
+  <label class="field">Ends at<input id="en" inputmode="numeric" placeholder="0:10" autocomplete="off"></label>
+</div>
+<div class="row">
+  <button id="add" class="on" disabled>Add this move</button>
+  <button id="quick" title="Keep 10 seconds from now">10 s from here</button>
+</div>
+<small id="hint">Tap <b>Start here</b> when a move begins and <b>End here</b> when it ends, or type the times. Not exact? Change a number.
+  Each move is kept as a short silent loop, so you do it at your own pace.</small>
 <div id="list"></div>
+<div id="undo"></div>
 <script>
   const send = (type, extra) => window.parent.postMessage(Object.assign({isStreamlitMessage:true, type}, extra), "*");
-  const HINT = document.getElementById("hint").innerHTML;
-  let marks = [], open = null, player = null, videoId = null, loopLen = 10, precise = false;
+  const $ = id => document.getElementById(id);
+  const HINT = $("hint").innerHTML;
+  let marks = [], player = null, videoId = null, ready = false, removed = null, undoTimer = null;
   const fmt = s => Math.floor(s/60) + ":" + String(Math.floor(s%60)).padStart(2, "0");
-  function paint() {
-    const m = document.getElementById("mark");
-    m.textContent = precise ? (open === null ? "Move starts here" : "Move ends here (started " + fmt(open) + ")") : "Add this move";
-    m.className = open === null ? "" : "end";
-    document.getElementById("list").innerHTML = marks.map((x, i) =>
-      `<div class="chip"><span>Move ${i+1}: ${fmt(x.start)} to ${fmt(x.end)}</span><button data-i="${i}" aria-label="Remove">&times;</button></div>`).join("");
-    fit();
+  // "1:05" -> 65, "65" -> 65, "1:02:03" -> 3723; anything else -> null
+  function parse(t) {
+    t = (t || "").trim().replace(/[;.]/g, ":");
+    if (!/^\d{1,3}(:\d{1,2}){0,2}$/.test(t)) return null;
+    const p = t.split(":").map(Number);
+    return p.reduce((a, x) => a * 60 + x, 0);
   }
-  // Report the real height to Streamlit. Measured again whenever the layout changes (player loads, chips added),
-  // so the big "Add this move" button is never cut off.
+  function dur() { try { return player && player.getDuration ? player.getDuration() : 0; } catch (e) { return 0; } }
+  function now() { try { return Math.floor(player.getCurrentTime()); } catch (e) { return 0; } }
+  // Report the real height to Streamlit, again whenever the layout changes, so nothing is ever cut off.
   function fit() { send("streamlit:setFrameHeight", {height: Math.ceil(document.documentElement.getBoundingClientRect().height) + 16}); }
   new ResizeObserver(fit).observe(document.body);
-  function emit() { send("streamlit:setComponentValue", {value: marks, dataType: "json"}); paint(); }
-  // Until YouTube's player says it is ready, tapping would do nothing; tell the person instead of failing silently.
-  let ready = false;
-  function status(msg) { const h = document.getElementById("hint"); h.dataset.msg = msg; h.style.color = msg ? "#DB2777" : ""; h.innerHTML = msg || HINT; fit(); }
-  document.getElementById("mark").onclick = () => {
-    if (!ready) { status("The video is still loading. Give it a moment, then tap again."); return; }
-    const t = Math.floor(player.getCurrentTime());
-    if (!precise) { marks.push({start: t, end: t + loopLen}); marks.sort((a, b) => a.start - b.start); emit(); return; }
-    if (open === null) { open = t; paint(); return; }
-    if (t > open) { marks.push({start: open, end: t}); marks.sort((a, b) => a.start - b.start); }
-    open = null; emit();
+  function status(msg) { const h = $("hint"); h.style.color = msg ? "#DB2777" : ""; h.innerHTML = msg || HINT; fit(); }
+  function emit() { marks.sort((a, b) => a.start - b.start); send("streamlit:setComponentValue", {value: marks, dataType: "json"}); paint(); }
+
+  // ---- the two boxes next to the buttons -----------------------------------------------------------------
+  function check() {
+    const a = parse($("st").value), b = parse($("en").value), d = dur();
+    $("st").classList.toggle("bad", $("st").value !== "" && a === null);
+    $("en").classList.toggle("bad", $("en").value !== "" && (b === null || (a !== null && b <= a) || (d && b > d + 1)));
+    $("add").disabled = !(a !== null && b !== null && b > a && (!d || b <= d + 1));
+  }
+  const needReady = () => { if (!ready) { status("The video is still loading. Give it a moment, then tap again."); return false; } return true; };
+  $("setstart").onclick = () => { if (needReady()) { $("st").value = fmt(now()); $("en").value = ""; check(); $("en").focus(); } };
+  $("setend").onclick = () => { if (needReady()) { $("en").value = fmt(now()); check(); } };
+  $("st").oninput = $("en").oninput = check;
+  $("add").onclick = () => {
+    const a = parse($("st").value), b = parse($("en").value);
+    if (a === null || b === null || b <= a) return;
+    marks.push({start: a, end: Math.min(b, dur() ? Math.floor(dur()) : b)});
+    $("st").value = $("en").value = ""; check(); emit();
   };
-  document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => {
-    loopLen = +b.dataset.l; document.querySelectorAll("[data-l]").forEach(x => x.classList.toggle("on", x === b));
-  });
-  document.getElementById("precise").onclick = e => {
-    precise = !precise; open = null; e.target.classList.toggle("on", precise);
-    document.getElementById("lenrow").querySelectorAll("[data-l]").forEach(x => x.style.display = precise ? "none" : "");
-    paint();
+  $("quick").onclick = () => { if (needReady()) { const t = now(); marks.push({start: t, end: t + 10}); emit(); } };
+
+  // ---- the moves so far: each time can be changed, played, or removed (and brought back) ------------------
+  function paint() {
+    $("list").innerHTML = marks.map((x, i) =>
+      `<div class="chip"><div class="top"><span>Move ${i+1}</span><button data-rm="${i}" aria-label="Remove move ${i+1}">&times;</button></div>
+        <div class="row"><label class="field">Starts at<input data-f="start" data-i="${i}" value="${fmt(x.start)}" inputmode="numeric"></label>
+        <label class="field">Ends at<input data-f="end" data-i="${i}" value="${fmt(x.end)}" inputmode="numeric"></label>
+        <button class="play" data-play="${i}" aria-label="Play move ${i+1}">&#9654;</button></div></div>`).join("");
+    $("undo").innerHTML = removed ? `<div class="undo"><span>Move removed</span><button id="undobtn">Undo</button></div>` : "";
+    fit();
+  }
+  $("list").onchange = e => {          // a typed change: kept only when it is a real time and the move still runs forward
+    const i = +e.target.dataset.i, f = e.target.dataset.f;
+    if (f === undefined) return;
+    const v = parse(e.target.value), m = marks[i], d = dur();
+    const ok = v !== null && (f === "start" ? v < m.end : v > m.start && (!d || v <= d + 1));
+    if (ok) { m[f] = v; emit(); } else { e.target.value = fmt(m[f]); status("That time doesn't fit this move. Start must come before end."); setTimeout(() => status(""), 2500); }
   };
-  document.getElementById("list").onclick = e => { const i = e.target.dataset.i; if (i !== undefined) { marks.splice(+i, 1); emit(); } };
+  $("list").onclick = e => {
+    const rm = e.target.closest("[data-rm]"), pl = e.target.closest("[data-play]");
+    if (rm) { removed = {m: marks.splice(+rm.dataset.rm, 1)[0], i: +rm.dataset.rm}; clearTimeout(undoTimer);
+              undoTimer = setTimeout(() => { removed = null; paint(); }, 8000); emit(); }
+    if (pl && needReady()) { const m = marks[+pl.dataset.play]; player.seekTo(m.start, true); player.playVideo(); }
+  };
+  $("undo").onclick = e => { if (e.target.id === "undobtn" && removed) { marks.splice(removed.i, 0, removed.m); removed = null; clearTimeout(undoTimer); emit(); } };
+
   document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => {
     player && player.setPlaybackRate(+b.dataset.s);
     document.querySelectorAll("[data-s]").forEach(x => x.classList.toggle("on", x === b));
   });
-  document.getElementById("back").onclick = () => player && player.seekTo(Math.max(0, player.getCurrentTime() - 10), true);
-  document.getElementById("fwd").onclick = () => player && player.seekTo(player.getCurrentTime() + 10, true);
+  $("back").onclick = () => player && player.seekTo(Math.max(0, player.getCurrentTime() - 10), true);
+  $("fwd").onclick = () => player && player.seekTo(player.getCurrentTime() + 10, true);
   function load(id) {
     videoId = id;
     const go = () => {

@@ -20,7 +20,7 @@ def _photo(color):
 
 ex = exercise_data.make_custom("Total Gym Row", "lats", "machine", False, "Sit facing in.\nPull.\n\nLower.",
                                [_photo("red"), _photo("blue")])
-assert ex["custom"] and ex["id"] == "custom-total-gym-row" and ex["primaryMuscles"] == ["lats"]
+assert ex["custom"] and ex["id"].startswith("custom-total-gym-row-") and ex["primaryMuscles"] == ["lats"]
 assert ex["instructions"] == ["Sit facing in.", "Pull.", "Lower."]  # blank lines dropped
 assert len(ex["photos"]) == 2 and all(isinstance(p, str) for p in ex["photos"])  # stored as text (base64)
 
@@ -72,4 +72,17 @@ t = make_custom("Tagged move", "chest", "body only", False, "", [], tags=[" Warm
 assert t["tags"] == ["Warm up", "Home"] and t["source"] == "https://a.com"
 assert make_custom("Plain", "chest", "body only", False, "", [])["tags"] == []
 assert len(make_custom("Many", None, None, False, "", [], tags=[f"t{i}" for i in range(20)])["tags"]) == 8
+print("all passed")
+
+
+# --- two custom exercises whose names make the same slug must not share an id (crashed the picker: duplicate widget key) ---
+import exercise_data as _ed2  # noqa: E402
+_a = _ed2.make_custom("Push-up", "chest", "body only", False, "", [])
+_b = _ed2.make_custom("push up!", "chest", "body only", False, "", [])
+_c = _ed2.make_custom("!!!", "chest", "body only", False, "", [])
+_d = _ed2.make_custom("???", "chest", "body only", False, "", [])
+assert len({_a["id"], _b["id"], _c["id"], _d["id"]}) == 4, (_a["id"], _b["id"], _c["id"], _d["id"])
+assert _a["id"] == _ed2.make_custom("Push-up", "chest", "body only", False, "", [])["id"]      # same name, same id: stable
+import ui as _ui2  # noqa: E402
+assert _ui2.row_key({"id": "custom-x", "name": "A"}) != _ui2.row_key({"id": "custom-x", "name": "B"})   # even older saves with one id
 print("all passed")
