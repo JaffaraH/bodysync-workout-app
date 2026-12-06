@@ -1,6 +1,6 @@
 [server]
 showEmailPrompt = false
-maxUploadSize = 10           # MB; your own pictures are resized to about 50 KB before saving
+maxUploadSize = 100          # MB; videos can be big. Pictures are still resized to about 50 KB before saving
 enableStaticServing = true   # serves ./static (logo, photos, exercise images) so the browser caches them
 fileWatcherType = "none"     # lighter on CPU; restart to pick up code edits (remove this line while developing)
 

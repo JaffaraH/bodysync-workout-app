@@ -261,7 +261,7 @@ def describe(username, key):
     rows = [(minis.get(n), n, details[n]) for n in names]
     first = next((e for e in exs if e), None)
     pic = (cover if kind == "cur" else None) or (anim_url(first, labels=False) if first else None)
-    return title, pic, f"{len(names)} moves  ·  about {mins} min", rows
+    return title, pic, f"{len(names)} move{'s' if len(names) != 1 else ''}  ·  about {mins} min", rows
 
 
 def contents(username, key):

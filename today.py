@@ -23,6 +23,7 @@ import skills_logic as sk
 import targets
 import training
 import ui
+import warmups
 from exercise_data import exercise_gif, find_exercise, load_exercises, mini_url, prepare_minis, anim_url, thumb_url
 
 LINEUP_SIZE = 4
@@ -601,7 +602,7 @@ def template_view(username, pages):
     unit = session_data.unit(username)
     _tpl_back(pages)
     names = [e[0] for e in w["exercises"]]
-    ui.hero(w["level"], w["title"], f"{len(names)} moves  ·  about {workout_minutes(w)} min  ·  "
+    ui.hero(w["level"], w["title"], f"{len(names)} move{'s' if len(names) != 1 else ''}  ·  about {workout_minutes(w)} min  ·  "
             f"{w['equipment'] if w['equipment'] != 'None' else 'no equipment'}", cover_url(base) or None)
     st.write("")
     st.markdown(w["blurb"])
@@ -1260,6 +1261,9 @@ def _hold_clock(key, target, value_key):
             st.rerun()
 
 
+BUILTIN = "__builtin__"   # the saved choice that means "the suggested list, not one of my playlists"
+
+
 # Warm-ups (moving, about 5 minutes) and cool-downs (gentle holds), picked for the day's body area.
 WARMUPS = {"upper": ["Arm Circles", "Shoulder Circles", "Dynamic Chest Stretch", "Inchworm"],
            "lower": ["Standing Hip Circles", "Front Leg Raises", "Side Leg Raises", "Bodyweight Squat"],
@@ -1277,13 +1281,76 @@ def _area(sess):
     return "upper" if kinds <= {"upper", "core"} else "lower" if kinds <= {"lower"} else "full"
 
 
+def _phase_source(username, sess, phase):
+    """The playlist to use for this warm-up / cool-down, or None for the built-in list. A remembered choice wins; else
+    warmups.pick() looks for the person's own warm-up playlist for today's body area."""
+    import folders
+
+    state = session_data.folder_state(username)
+    saved = (session_data.settings(username).get("phase_pick") or {}).get(f"{phase}:{_area(sess)}")
+    if saved == BUILTIN:
+        return None
+    src = warmups.pick(session_data.routines(username), lambda p: (folders.folder_of(state, p) or {}).get("name", ""),
+                       phase, _area(sess), saved)
+    return src if src and _playlist_moves(username, src) else None
+
+
+def _playlist_moves(username, name):
+    """(names, template) of a playlist's real moves (skill blocks left out), as warm-up / cool-down items."""
+    by = {}
+    for i in session_data.routine_items(username, name):
+        by.setdefault(i["workout_name"], i)
+    return [n for n in by if not n.startswith("Skill: ")], by
+
+
+def _phase_items(username, sess, phase):
+    """(names, template, source playlist or None) for the warm-up / cool-down that will be added."""
+    src = _phase_source(username, sess, phase)
+    if src:
+        names, by = _playlist_moves(username, src)
+        tpl = {}
+        for n in names:
+            hold = training.kind_of(n) == "hold"
+            amt = int(by[n]["reps"] or (30 if hold else 10))
+            tpl[n] = {"sets": int(by[n]["sets"] or 1), "rep_low": amt, "rep_high": amt, "hold": hold, "phase": phase}
+        return names, tpl, src
+    names = (WARMUPS if phase == "warmup" else COOLDOWNS)[_area(sess)]
+    names = [n for n in names if n not in {x["exercise"] for x in sess["items"]}] or names
+    amt = 10 if phase == "warmup" else 30
+    return names, {n: {"sets": 1, "rep_low": amt, "rep_high": amt, "hold": phase == "cooldown", "phase": phase}
+                   for n in names}, None
+
+
+@st.dialog("Pick your own")
+def _phase_dialog(username, sess, phase):
+    """Choose what this warm-up / cool-down is: the built-in one, or any playlist you have. Remembered for this kind of day."""
+    import folders
+
+    state = session_data.folder_state(username)
+    area = _area(sess)
+    fit, rest = warmups.candidates(session_data.routines(username),
+                                   lambda p: (folders.folder_of(state, p) or {}).get("name", ""), phase, area)
+    kind = "warm-up" if phase == "warmup" else "cool-down"
+    options = [BUILTIN] + fit
+    now = _phase_source(username, sess, phase) or BUILTIN
+    st.caption(f"Your {kind} playlists are first. We'll remember your choice for {area} days.")
+    pick = st.radio("Use", options, index=options.index(now) if now in options else None, label_visibility="collapsed",
+                    format_func=lambda o: f"Suggested {kind}" if o == BUILTIN else ui.md_escape(o))
+    other = st.selectbox("Or any other playlist", rest, index=rest.index(now) if now in rest else None,
+                         placeholder="Pick one of your playlists", format_func=ui.md_escape) if rest else None
+    # the dropdown counts only when it was touched after the radio: whichever differs from what was saved wins
+    pick = other if other and other != now and (pick == now or pick is None) else pick
+    if st.button("Use this", type="primary", key=f"{sess['id']}:{phase}:use", width="stretch"):
+        saved = dict(session_data.settings(username).get("phase_pick") or {})
+        saved[f"{phase}:{area}"] = pick or now
+        session_data.save_settings(username, phase_pick=saved)
+        st.rerun()
+
+
 def _add_phase(sess, phase):
     """Insert the warm-up (at the start) or cool-down (at the end). Logged as stretching, never as lifts."""
     username = st.session_state["username"]
-    names = (WARMUPS if phase == "warmup" else COOLDOWNS)[_area(sess)]
-    names = [n for n in names if n not in {x["exercise"] for x in sess["items"]}] or names
-    tpl = {n: {"sets": 1, "rep_low": 10 if phase == "warmup" else 30, "rep_high": 10 if phase == "warmup" else 30,
-               "hold": phase == "cooldown", "phase": phase} for n in names}
+    names, tpl, _src = _phase_items(username, sess, phase)
     st.session_state["t_template"] = tpl
     planned = _plan(username, names)
     st.session_state.pop("t_template", None)
@@ -1291,12 +1358,13 @@ def _add_phase(sess, phase):
     new = []
     for lift, sug in planned:
         target = int(lift.get("rep_low") or 10)
-        sug = {**sug, "weight": None, "reps": target, "sets": 1, "tag": "repeat",
+        n_sets = max(1, int(lift.get("sets") or 1))   # a playlist of your own says how many sets each move gets
+        sug = {**sug, "weight": None, "reps": target, "sets": n_sets, "tag": "repeat",
                "reason": ("Easy and moving: just enough to feel warm. Then do 1 or 2 light sets of your first lift."
                           if phase == "warmup" else "Breathe out and ease in. Mild tension, never pain.")}
         new.append({"uid": uuid.uuid4().hex[:8], "exercise": lift["exercise"], "lift": lift, "sug": sug,
                     "step": float(training.step(lift["day_type"], unit)), "prev": [],
-                    "rows": [{"w": 0.0, "r": target, "d": False}]})
+                    "rows": [{"w": 0.0, "r": target, "d": False} for _ in range(n_sets)]})
     if phase == "warmup":
         sess["items"] = new + sess["items"]
         sess["focus"] = new[0]["uid"]
@@ -1308,17 +1376,21 @@ def _add_phase(sess, phase):
 
 
 def _phase_offer(sess, phase, minis_for):
-    """A small card: warm up first / cool down now. Add or skip; nothing is forced."""
-    names = (WARMUPS if phase == "warmup" else COOLDOWNS)[_area(sess)]
+    """A small card: warm up first / cool down now. Add or skip; nothing is forced. Uses the person's own warm-up playlist
+    when one fits (see warmups.pick), and 'Change' lets them pick any other."""
+    username = st.session_state["username"]
+    names, tpl, src = _phase_items(username, sess, phase)
     minis = prepare_minis([e for e in (find_exercise(n) for n in names) if e])
     imgs = "".join(f'<img src="{html.escape(minis[n])}" alt="">' for n in names if minis.get(n))
     title = "Warm up first" if phase == "warmup" else "Cool down"
+    mins = warmups.minutes([(tpl[n]["sets"], tpl[n]["rep_low"], tpl[n]["hold"]) for n in names]) if names else 5
     why = research.get("warmup-stretch" if phase == "warmup" else "cooldown") or {}
+    line = f"Your playlist: {src}" if src else ", ".join(names)
     st.html("<style>.bs-phase{border-radius:18px;padding:.9rem 1rem;background:var(--bs-accent-soft);margin:.2rem 0 .6rem}"
             ".bs-phase .im{display:flex;gap:6px;margin:.5rem 0}.bs-phase .im img{width:52px;height:52px;border-radius:12px;"
             "object-fit:cover}.bs-phase .t{font-weight:650}.bs-phase .d{font-size:.85rem;opacity:.75}</style>"
-            f'<div class="bs-phase"><div class="t">{title} · about 5 min</div><div class="im">{imgs}</div>'
-            f'<div class="d">{html.escape(", ".join(names))}</div></div>')
+            f'<div class="bs-phase"><div class="t">{title} · about {mins} min</div><div class="im">{imgs}</div>'
+            f'<div class="d">{html.escape(line)}</div></div>')
     with st.container(key=f"keep-phase-{phase}"):
         a, b = st.columns(2)
         if a.button("Add warm-up" if phase == "warmup" else "Add cool-down", type="primary", key=f"{sess['id']}:{phase}:add",
@@ -1330,6 +1402,9 @@ def _phase_offer(sess, phase, minis_for):
             if phase == "cooldown":
                 st.session_state["t_finish_now"] = True
             st.rerun()
+        if st.button("Change " + ("warm-up" if phase == "warmup" else "cool-down"), type="tertiary", key=f"{sess['id']}:{phase}:chg",
+                     icon=":material/swap_horiz:", width="stretch"):
+            _phase_dialog(username, sess, phase)
     if why.get("source"):
         st.caption(f"{why['claim']} ([source]({why['source']}))")
 
@@ -1378,7 +1453,7 @@ def _options_dialog(sess, uid):
     item = _item(sess, uid)
     name = item["exercise"]
     hold = _is_hold(item)
-    st.markdown(f"**{name}**")
+    st.markdown(f"**{ui.md_escape(name)}**")
     done_n = sum(1 for r in item["rows"] if r["d"])
     a, b = st.columns(2)
     n_sets = a.number_input("Sets", max(1, done_n), 10, len(item["rows"]), key=f"opt_sets_{uid}")
@@ -1451,6 +1526,8 @@ def _set_panel(sess, item):
 
     ex = find_exercise(_media_name(item))
     demo = anim_url(ex) if ex else None
+    if ex and ui.link_demo(ex, height=240):  # a move kept as a link: that site's own player
+        demo = None
     if demo:  # an <img>, not st.image: st.image re-encodes animated WebP and only the first frame was left
         st.html(f'<div class="bs-demo"><img src="{html.escape(demo)}" alt="{html.escape(name)} demo"></div>')
     note = formtips.motion_note(_media_name(item))

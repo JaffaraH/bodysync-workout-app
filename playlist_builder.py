@@ -5,6 +5,8 @@
 3. Your list: picture, name, sets and reps (or seconds) for each, an X to remove, Add more exercises,
    and a body map of what it works. Create it: the pictures stack in, then a tick and its name.
 """
+import html
+
 import streamlit as st
 
 import body_map
@@ -199,7 +201,7 @@ def _step_pick(username, s):
         first = e["name"][:1].upper()
         if first != letter:
             letter = first
-            st.markdown(f'<div class="bs-letter">{letter}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="bs-letter">{html.escape(letter)}</div>', unsafe_allow_html=True)   # a custom name can start with '<'
         on = e["name"] in picked
         opened, _ = ui.tap_row(f"pb-{e['id']}", minis.get(e["name"]), e["name"], exercise_picker.describe(e),
                                end="check_circle" if on else "add_circle", end_on=on)
@@ -343,6 +345,10 @@ def _back_to_pick(s):
 def _save(username, s, name, pics):
     if s["editing"]:
         session_data.delete_routine(username, s["editing"])
+        if s["editing"] != name:  # renamed: it stays in its folder
+            import folders
+            session_data.save_folder_state(
+                username, folders.rename_playlist(session_data.folder_state(username), s["editing"], name))
     for n in s["picked"]:
         sets, reps = s["amt"].get(n, _default(n))
         session_data.add_routine(username, name, [n], int(sets), int(reps), 0)

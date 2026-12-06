@@ -4,6 +4,7 @@ import streamlit as st
 
 import body_map
 import session_data
+import tagger
 
 LEVEL_ORDER = ["beginner", "intermediate", "expert"]
 LEVELS_FOR = {"Beginner": ["beginner"], "Intermediate": ["beginner", "intermediate"], "Advanced": LEVEL_ORDER}
@@ -37,7 +38,7 @@ def search(username, exercises, key, preset_muscles=None, only_with_demo=True):
     from exercise_data import custom_list
     exercises = custom_list() + [e for e in exercises if not e.get("custom")]
     profile = session_data.profile(username) or {}
-    active = sum(bool(st.session_state.get(f"{key}_{k}")) for k in ("mus", "eq", "cat", "lvl", "saved"))
+    active = sum(bool(st.session_state.get(f"{key}_{k}")) for k in ("mus", "reg", "eq", "tg", "cat", "lvl", "saved"))
     top = st.columns([3, 1.3], vertical_alignment="center")
     q = top[0].text_input("Search", placeholder=f"Search {len(exercises)} exercises", key=f"{key}_q",
                           label_visibility="collapsed", icon=":material/search:")
@@ -49,7 +50,11 @@ def search(username, exercises, key, preset_muscles=None, only_with_demo=True):
         panel = st.container(border=True)
         with panel:
             st.multiselect("Muscle", _options(exercises, "primaryMuscles"), key=f"{key}_mus", format_func=_label)
+            st.multiselect("Body area", tagger.REGIONS, key=f"{key}_reg", format_func=tagger.REGION_NAMES.get)
             st.multiselect("Equipment", _options(exercises, "equipment"), key=f"{key}_eq", format_func=_label)
+            mine = sorted({t for e in exercises for t in e.get("tags") or []}, key=str.lower)
+            if mine:  # only once you have made some: tags you gave your own moves
+                st.multiselect("Your tags", mine, key=f"{key}_tg")
             st.multiselect("Type", _options(exercises, "category"), key=f"{key}_cat", format_func=_label)
             st.multiselect("Level", [l for l in LEVEL_ORDER if l in _options(exercises, "level")], key=f"{key}_lvl",
                            format_func=_label,
@@ -60,8 +65,9 @@ def search(username, exercises, key, preset_muscles=None, only_with_demo=True):
     cat, lvl = set(st.session_state.get(f"{key}_cat") or []), set(st.session_state.get(f"{key}_lvl") or [])
     saved = set(session_data.saved_workouts(username)) if st.session_state.get(f"{key}_saved") else None
     words = (q or "").strip().lower().split()
+    reg, tg = st.session_state.get(f"{key}_reg") or [], st.session_state.get(f"{key}_tg") or []
     found = [e for e in exercises
-             if all(w in e["name"].lower() for w in words)
+             if tagger.match(e, words, reg, tg)
              and (not mus or mus & set(e.get("primaryMuscles") or []))
              and (not eq or _equip(e) in eq)
              and (not cat or e.get("category") in cat)
@@ -82,15 +88,15 @@ def _toggle(key):
 
 
 def _clear(key):
-    for k in ("mus", "eq", "cat", "lvl", "saved"):
+    for k in ("mus", "reg", "eq", "tg", "cat", "lvl", "saved"):
         st.session_state.pop(f"{key}_{k}", None)
 
 
 def describe(e):
-    """'Chest · Dumbbell': the main muscle and the equipment, for a list row ('Yours' first for your own)."""
+    """'Chest · Dumbbell': the main muscle and the equipment, for a list row ('Yours' first for your own; your tags last)."""
     muscle = (e.get("primaryMuscles") or [""])[0]
     return "  ·  ".join(x for x in ("Yours" if e.get("custom") else "", _label(muscle) if muscle else "",
-                                    _label(_equip(e))) if x)
+                                    _label(_equip(e)), ", ".join((e.get("tags") or [])[:3])) if x)
 
 
 # --- create your own exercise ----------------------------------------------------------------------------
@@ -104,7 +110,7 @@ def create_form(username, key, exercises):
         return
     if not st.session_state.get(f"{key}_new"):
         st.button("Create your own exercise", icon=":material/add_circle:", key=f"{key}_newbtn", type="tertiary",
-                  on_click=lambda: st.session_state.update({f"{key}_new": True, f"{key}_editing": None}))
+                  on_click=lambda: st.session_state.update({f"{key}_new": True, f"{key}_editing": None, f"{key}_ntags": []}))
         st.button("Add many at once", icon=":material/library_add:", key=f"{key}_bulkbtn", type="tertiary",
                   on_click=bulk_add.start, args=(key,), help="Pick several pictures or GIFs: each becomes its own exercise")
         return
@@ -119,6 +125,10 @@ def create_form(username, key, exercises):
         c2.selectbox("Equipment", equip, index=equip.index("body only") if "body only" in equip else 0,
                      key=f"{key}_neq", format_func=_label)
         st.segmented_control("Counted in", ["Reps", "Seconds"], default="Reps", key=f"{key}_nkind")
+        from exercise_data import all_tags
+        st.multiselect("Your tags", sorted(set(all_tags()) | set(st.session_state.get(f"{key}_ntags") or []), key=str.lower),
+                       key=f"{key}_ntags", accept_new_options=True, max_selections=8,
+                       placeholder="e.g. warm-up, home, quick", help="Your own labels. Find moves by them under Filters > Your tags.")
         st.text_area("How to do it (one step per line)", key=f"{key}_nsteps", height=90,
                      placeholder="Sit facing the machine...\nPull the handles to your chest...\nLower slowly.")
         if editing:
@@ -144,7 +154,8 @@ def start_edit(key, ex):
     st.session_state.update({
         f"{key}_new": True, f"{key}_editing": ex["name"], f"{key}_nname": ex["name"],
         f"{key}_nmus": (ex.get("primaryMuscles") or [None])[0], f"{key}_neq": ex.get("equipment") or "body only",
-        f"{key}_nkind": "Seconds" if ex.get("hold") else "Reps", f"{key}_nsteps": "\n".join(ex.get("instructions") or [])})
+        f"{key}_nkind": "Seconds" if ex.get("hold") else "Reps", f"{key}_nsteps": "\n".join(ex.get("instructions") or []),
+        f"{key}_ntags": list(ex.get("tags") or [])})
 
 
 def _save_custom(username, key):
@@ -168,7 +179,8 @@ def _save_custom(username, key):
     try:
         ex = make_custom(name, st.session_state.get(f"{key}_nmus"), st.session_state.get(f"{key}_neq"),
                          st.session_state.get(f"{key}_nkind") == "Seconds", st.session_state.get(f"{key}_nsteps") or "",
-                         photos, keep_demo=None if new else old_demo)
+                         photos, keep_demo=None if new else old_demo, tags=st.session_state.get(f"{key}_ntags"),
+                         source=(find_exercise(editing) or {}).get("source", "") if editing else "")  # keep where it came from
     except OSError:
         st.session_state[f"{key}_nerr"] = "One of the pictures couldn't be read. Try a JPG, PNG or GIF."
         return
@@ -195,7 +207,7 @@ def swap_dialog(name, hold, avoid, on_pick):
     from exercise_data import find_exercise, load_exercises, prepare_minis
 
     alts = training.alternatives(name, load_exercises(), 3, avoid=set(avoid), hold=hold)
-    st.markdown(f"Instead of **{name}**:")
+    st.markdown(f"Instead of **{ui.md_escape(name)}**:")
     if not alts:
         st.caption("No close match in the library for this one. You can remove it and add any exercise instead.")
     minis = prepare_minis([e for e in (find_exercise(a) for a in alts) if e])

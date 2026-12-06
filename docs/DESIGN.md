@@ -116,3 +116,56 @@ Rules:
   planned day.
 - **Fun is light and optional.** An encouragement line during rest and at the finish; with a GIPHY key, a G-rated
   GIF (switch off in You > Fun GIFs).
+
+## Design check (run before showing ANY screen to the owner)
+
+Added 2026-12-05 after a folder page shipped with two buttons of different widths, left-aligned, with empty space on
+the right. The rule already existed ("Second choice: same width as its neighbour"); it was not checked. This list is
+the check. Go through it for every new or changed screen, at 375 px wide first, then laptop width, light and dark.
+
+What the research says (sources are editorial and UX-site write-ups: direction, not proof):
+- Successful trackers remove friction from the one loop people repeat: Strong's logging speed, Strava's single obvious
+  record button whose label matches what happens ([Pratt design critique of Strava](https://ixd.prattsi.org/2026/02/design-critique-strava/),
+  [UXmatters](https://www.uxmatters.com/mt/archives/2025/07/designing-a-fitness-platform-ux-design-challenges-and-solutions.php)).
+- Clear visual hierarchy and not overwhelming people with advanced features ([Fireart](https://fireart.studio/blog/user-interface-design-for-a-fitness-app/),
+  [Dataconomy](https://dataconomy.com/2025/11/11/best-ux-ui-practices-for-fitness-apps-retaining-and-re-engaging-users/)).
+- Touch targets: 44 x 44 pt (Apple, WCAG 2.5.5) and 48 x 48 dp with 8 dp or more between targets (Material, via
+  [Google accessibility help](https://support.google.com/accessibility/android/answer/7101858)).
+- I found no source on equal-width button pairs. That rule is the project's own (see Buttons above): it is my judgment.
+
+### The checklist
+1. **One main thing.** The screen has one obvious primary action; everything else is quieter. The button's words say
+   what will happen ("Add to folder", not "Submit").
+2. **Alignment.** Everything lines up on the same left and right edges. Buttons that sit together are equal width and
+   fill the row (use `ui.pair`), or are a single full-width button. Never a short button floating on the left with
+   empty space beside it. Icon-only buttons only where the icon is universal (back, close, delete) and have a tooltip.
+3. **Size and space.** Tap targets at least 44 px tall; at least 8 px between neighbours; one spacing step used
+   consistently within a screen.
+4. **Something is happening, show it.** Every action answers right away: a toast for a small save, the "created"
+   moment for something new, a staged progress message for anything that takes more than about a second (never a dead
+   spinner). Nothing changes silently.
+5. **Empty, error and full states are designed.** Empty: `ui.empty_state` with a hint about what to do. Error: plain
+   words and a way forward, never a raw exception. Many items: still readable (long names cut, lists scroll).
+6. **A way out.** Back top left on every screen that is not a tab; dialogs have Cancel; destructive actions ask first
+   and say what is kept ("its playlists are not deleted").
+7. **Same job, same look.** Before building a screen, search for the same job elsewhere in the app and reuse it. If
+   the same shape is about to exist twice, extract one template instead.
+8. **Both themes, both widths.** Check light and dark, 375 px and laptop width. No text or picture cropped.
+9. **No emoji, no hidden controls, no popovers for primary things.** (Owner rules.)
+
+### Templates that already exist (look here first, in `ui.py` unless noted)
+| Job | Use |
+|---|---|
+| Two buttons side by side | `ui.pair(key)` |
+| Ask a name / rename | `ui.name_dialog` |
+| Ask before removing | `ui.confirm_dialog` |
+| A row you tap to open (picture or icon, title, detail) | `ui.tap_row` |
+| Photo band with headline | `ui.hero` |
+| Numbered list of moves | `ui.tracklist` |
+| Something new was made | `ui.created` |
+| Nothing here yet | `ui.empty_state` |
+| A moving exercise demo | `ui.demo` (never `st.image` for GIFs) |
+| Many pictures or GIFs at once | `bulk_add.py` |
+| Pinned main action at the bottom | `ui.continue_bar` / `st.container(key="bs-donebar")` |
+| Keep a form's values when you leave and come back | `ui.keep` / `ui.remember` |
+| Folders and which playlist is in which | `folders.py` |

@@ -32,8 +32,14 @@ def profile_page(username, pages):
     st.caption("Everything here is optional except your fitness level. Each answer says what it changes.")
     with st.container(key="bs-more"):  # phone only: the places that don't fit in the tab bar
         st.markdown("##### More in BodySync")
-        for k in ("progress", "workouts", "nutrition", "fitbuddy"):
-            st.page_link(pages[k])
+        # big tap rows (a picture, a name, one line on what it is) instead of small links: easy to hit with a thumb, and
+        # each says what is behind it
+        for k, icon, line in (("progress", "bar_chart", "Your lifts, streaks and personal bests"),
+                              ("workouts", "menu_book", "Every move, with a picture and how to do it"),
+                              ("nutrition", "restaurant", "Look up foods and see your protein"),
+                              ("fitbuddy", "smart_toy", "Ask for a workout or advice")):
+            if ui.tap_row(f"more-{k}", icon, pages[k].title, line, icon=True)[0]:
+                st.switch_page(pages[k])
         st.divider()
 
     settings = session_data.settings(username)

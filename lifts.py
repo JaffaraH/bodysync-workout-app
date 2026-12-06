@@ -10,7 +10,9 @@ import streamlit as st
 
 import session_data
 import training
+import folders
 import playlist_builder
+import video_import
 import ui
 from exercise_data import exercise_gif, find_exercise, load_exercises, mini_url, prepare_minis, anim_url, thumb_url
 
@@ -43,11 +45,18 @@ def lifts_page(username, pages):
     if view and view[0] == "pl" and view[1] in session_data.routines(username):
         _playlist_page(username, pages, view[1])
         return
+    if view and view[0] == "folder" and any(f["id"] == view[1] for f in session_data.folder_state(username)["folders"]):
+        _folder_page(username, view[1])
+        return
     if view and view[0] == "build":
         playlist_builder.page(username, pages)
         return
+    if view and view[0] == "import":
+        video_import.page(username, pages)
+        return
 
     st.title("Library")
+    ui.undo_bar()
     st.html(ROW_CSS)
     tabs = ["This week", "Playlists", "Lifts", "History"]
     want = st.session_state.pop("lib_tab_next", None)
@@ -151,19 +160,144 @@ def _playlist_meta(username, name):
 
 def _routines(username, pages):
     """Your playlists: picture, name, how many moves and minutes. Tap one to see it, start it or change it."""
-    if st.button("New playlist", icon=":material/add:", key="pl_new", type="primary"):
-        playlist_builder.start(username)
+    with ui.pair("pl-top") as (a, b):
+        if a.button("New playlist", icon=":material/add:", key="pl_new", type="primary", width="stretch"):
+            playlist_builder.start(username)
+            st.rerun()
+        if b.button("New folder", icon=":material/create_new_folder:", key="fo_new", width="stretch"):
+            _new_folder_dialog(username)
+    if st.button("From a video or link", icon=":material/movie:", key="pl_import", width="stretch"):
+        st.session_state["lib_view"] = ("import",)
         st.rerun()
     names = session_data.routines(username)
-    if not names:
-        st.caption("Make your own, or save any workout from Workouts (or after you finish one).")
+    state = session_data.folder_state(username)
+    if not names and not state["folders"]:
+        st.caption("Make your own, or save any workout from Workouts (or after you finish one). "
+                   "Folders keep playlists together, like ABS or Legs.")
         return
+    for f in state["folders"]:
+        inside = folders.playlists_in(state, f["id"], names)
+        opened, _ = ui.tap_row(f"fo-{f['id']}", "folder", f["name"],
+                               f"{len(inside)} playlist{'s' if len(inside) != 1 else ''}", icon=True)
+        if opened:
+            st.session_state["lib_view"] = ("folder", f["id"])
+            st.rerun()
+    loose = folders.unfiled(state, names)
+    if state["folders"] and loose:
+        st.caption("Not in a folder")
+    _playlist_rows(username, loose, "pl")
+
+
+def _playlist_rows(username, names, prefix):
     for n, name in enumerate(names):
         parts, _, mins, pic = _playlist_meta(username, name)
-        opened, _ = ui.tap_row(f"pl{n}", pic, name, f"{len(parts)} move{'s' if len(parts) != 1 else ''}  ·  about {mins} min")
+        opened, _ = ui.tap_row(f"{prefix}{n}", pic, name, f"{len(parts)} move{'s' if len(parts) != 1 else ''}  ·  about {mins} min")
         if opened:
             st.session_state["lib_view"] = ("pl", name)
             st.rerun()
+
+
+def _new_folder_dialog(username):
+    """Create a folder and open it, so playlists can go in right away."""
+    def save(name):
+        state, fid, err = folders.create(session_data.folder_state(username), name)
+        if not err:
+            session_data.save_folder_state(username, state)
+            st.session_state["lib_view"] = ("folder", fid)
+            st.toast(f"{ui.md_escape(folders.clean_name(name))} folder created", icon=":material/check_circle:")
+        return err
+
+    ui.name_dialog("New folder", "Folder name", "fo_new_name", save, placeholder="e.g. ABS",
+                   max_chars=folders.MAX_NAME, save_label="Create folder")
+
+
+def _rename_folder_dialog(username, fid, current):
+    def save(name):
+        state, err = folders.rename(session_data.folder_state(username), fid, name)
+        if not err:
+            session_data.save_folder_state(username, state)
+            st.toast("Folder renamed", icon=":material/check_circle:")
+        return err
+
+    ui.name_dialog("Rename folder", "Folder name", f"fo_ren_{fid}", save, value=current,
+                   max_chars=folders.MAX_NAME, save_label="Save name")
+
+
+def _remove_folder_dialog(username, fid, name):
+    """Removing a folder never deletes its playlists (see folders.delete)."""
+    def remove():
+        before = session_data.folder_state(username)
+        session_data.save_folder_state(username, folders.delete(before, fid))
+        ui.offer_undo(f"{name} folder removed", lambda: session_data.save_folder_state(username, before))
+        st.session_state.pop("lib_view", None)
+        st.session_state["lib_tab_next"] = "Playlists"
+
+    ui.confirm_dialog("Remove this folder?", f"The folder {ui.md_escape(name)} will be removed. Its playlists are not deleted: "
+                      "they go back to Not in a folder.", "Remove folder", "fo_rm_dlg", remove)
+
+
+def _add_to_folder(username, fid):
+    key = f"fo_add_{fid}"
+    state = session_data.folder_state(username)
+    picked = st.session_state.get(key) or []
+    for p in picked:
+        state = folders.assign(state, p, fid)
+    session_data.save_folder_state(username, state)
+    # feedback: say what was done (the Design check in DESIGN.md: every action gets visible confirmation)
+    folder = next((f["name"] for f in state["folders"] if f["id"] == fid), "the folder")
+    st.toast(f"Added {len(picked)} to {ui.md_escape(folder)}", icon=":material/check_circle:")
+    # Clear the picker by assigning [] (not by deleting the key): Streamlit's browser side keeps the old chips
+    # when the key is just removed. Allowed here because this runs as the button's on_click callback, before
+    # the multiselect is drawn again.
+    st.session_state[key] = []
+
+
+def _folder_page(username, fid):
+    """One folder: its playlists, a way to put more in, and rename / remove."""
+    state = session_data.folder_state(username)
+    folder = next(f for f in state["folders"] if f["id"] == fid)
+    if st.button("Playlists", icon=":material/arrow_back:", key="fo_back"):
+        st.session_state.pop("lib_view", None)
+        st.session_state["lib_tab_next"] = "Playlists"
+        st.rerun()
+    names = session_data.routines(username)
+    inside = folders.playlists_in(state, fid, names)
+    st.title(ui.md_escape(folder["name"]), anchor=False)
+    st.caption(f"{len(inside)} playlist{'s' if len(inside) != 1 else ''}")
+    if inside:
+        _playlist_rows(username, inside, "fpl")
+    loose = folders.unfiled(state, names)
+    if loose:
+        st.multiselect("Put playlists in this folder", loose, key=f"fo_add_{fid}", placeholder="Pick one or more")
+        st.button("Add to folder", type="primary", icon=":material/folder_open:", key="fo_add_go", width="stretch",
+                  on_click=_add_to_folder, args=(username, fid), disabled=not st.session_state.get(f"fo_add_{fid}"))
+    elif not inside:
+        ui.empty_state("This folder is empty", "Make a playlist, then come back and put it here.", icon="folder_open")
+    with ui.pair("fo-actions") as (a, b):
+        if a.button("Rename", icon=":material/edit:", key="fo_ren", width="stretch"):
+            _rename_folder_dialog(username, fid, folder["name"])
+        if b.button("Remove folder", icon=":material/delete:", key="fo_rm", width="stretch"):
+            _remove_folder_dialog(username, fid, folder["name"])
+
+
+def _folder_picker(username, name):
+    """On a playlist's page: which folder it is in. A visible choice, not a hidden menu."""
+    state = session_data.folder_state(username)
+    if not state["folders"]:
+        return
+    none = "No folder"
+    ids = {f["name"]: f["id"] for f in state["folders"]}
+    current = folders.folder_of(state, name)
+    key = f"pl_folder_{name}"
+    # Always show the truth: the folder may have been changed from the folder page since this was last drawn. Setting a
+    # widget's value before the widget is drawn is allowed; the on_change callback below has already saved any pick.
+    st.session_state[key] = current["name"] if current else none
+
+    def _move():
+        pick = st.session_state[key]
+        session_data.save_folder_state(username, folders.assign(session_data.folder_state(username), name, ids.get(pick)))
+
+    st.selectbox("Folder", [none, *ids], key=key, on_change=_move)
 
 
 def _playlist_template(username, name):
@@ -176,13 +310,19 @@ def _playlist_page(username, pages, name):
     """One playlist, like a workout preview: what's in it, then Start. Edit and Remove are here too."""
     import today
 
-    if st.button("Playlists", icon=":material/arrow_back:", key="pl_back"):
+    # Back goes to the folder this playlist is in right now (so moving it, or making a new one, never sends you to a
+    # stale place), or to the Playlists list when it is in no folder.
+    in_folder = folders.folder_of(session_data.folder_state(username), name)
+    if st.button(ui.md_escape(in_folder["name"]) if in_folder else "Playlists", icon=":material/arrow_back:", key="pl_back"):
         st.session_state.pop("lib_view", None)
-        st.session_state["lib_tab_next"] = "Playlists"
+        if in_folder:
+            st.session_state["lib_view"] = ("folder", in_folder["id"])
+        else:
+            st.session_state["lib_tab_next"] = "Playlists"
         st.rerun()
     names, by, mins, pic = _playlist_meta(username, name)
     first = next((find_exercise(n) for n in names if find_exercise(n)), None)
-    ui.hero("Your playlist", name, f"{len(names)} moves  ·  about {mins} min", anim_url(first, labels=False) if first else None)
+    ui.hero("Your playlist", name, f"{len(names)} move{'s' if len(names) != 1 else ''}  ·  about {mins} min", anim_url(first, labels=False) if first else None)
     minis = prepare_minis([e for e in (find_exercise(n) for n in names) if e])
     made = st.session_state.pop("pl_made", None)
     if made and made[1] == name:
@@ -191,6 +331,7 @@ def _playlist_page(username, pages, name):
                    "Drills, then your current step" if n.startswith("Skill: ")
                    else f"{int(by[n]['sets'] or 3)} sets · {int(by[n]['reps'] or 8)}" + (" s" if training.kind_of(n) == "hold" else " reps"))
                   for n in names])
+    _folder_picker(username, name)
     with st.container(key="keep-pl-actions"):
         a, b = st.columns(2)
         if a.button("Edit", icon=":material/edit:", key="pl_edit", width="stretch"):
@@ -224,9 +365,17 @@ def _made_dialog(username, pages, made):
 def _remove_playlist_dialog(username, name):
     st.write(f"{name} will be removed. Workouts you already did with it stay in your history.")
     if st.button("Remove", type="primary", width="stretch", key="pl_rm_ok"):
+        items, fstate = list(session_data.routine_items(username, name)), session_data.folder_state(username)
         session_data.delete_routine(username, name)
+        session_data.save_folder_state(username, folders.assign(fstate, name, None))
+
+        def restore(items=items, fstate=fstate):  # the moves, in order, and its folder
+            for it in items:
+                session_data.add_routine(username, name, [it["workout_name"]], it["sets"], it["reps"], it["minutes"])
+            session_data.save_folder_state(username, fstate)
+        ui.offer_undo(f"{name} removed", restore)
         st.session_state.pop("lib_view", None)
-        st.toast(f"{name} removed", icon=":material/check_circle:")
+        st.session_state["lib_tab_next"] = "Playlists"   # land where it was, with the Undo bar above
         st.rerun()
     if st.button("Keep it", width="stretch", key="pl_rm_no"):
         st.rerun()
@@ -426,7 +575,9 @@ def _detail(username, lift, unit):
     gif = exercise_gif(ex) if ex else None
     left, right = st.columns([1.2, 1], vertical_alignment="center")
     with left:
-        if gif:
+        if ex and ui.link_demo(ex):
+            pass
+        elif gif:
             ui.demo(gif)
     with right:
         best = max(hist, key=lambda x: (x["weight"], x["reps"])) if hist else None

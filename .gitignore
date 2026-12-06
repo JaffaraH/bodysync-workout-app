@@ -26,3 +26,8 @@ HANDOFF_PROMPT.md
 
 # my local notes: launch guide, to-do lists, logo files (public repo, so never committed)
 notes/
+
+# trial videos (generated)
+experiments/segment_trial/*.mp4
+experiments/segment_trial/*.json
+experiments/segment_trial/*.png

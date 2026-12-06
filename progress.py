@@ -404,7 +404,7 @@ def _week_key(username, title, names):
 def _session_dialog(username, pages, sess, unit, title):
     import plan
 
-    st.markdown(f"**{title}**  ·  {_day(sess['performed_at']).strftime('%A %d %B %Y')}")
+    st.markdown(f"**{ui.md_escape(title)}**  ·  {_day(sess['performed_at']).strftime('%A %d %B %Y')}")
     for name in dict.fromkeys(s["exercise"] for s in sess["sets"]):
         rows = [s for s in sess["sets"] if s["exercise"] == name]
         st.markdown(f"**{name.replace('Skill: ', '').replace('Walk: ', '')}**")

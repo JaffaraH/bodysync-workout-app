@@ -173,6 +173,23 @@ def save_settings(username, **changes):
     _store()["settings"] = merged
 
 
+# --- playlist folders (see folders.py), as JSON in preferences: no schema change on any backend -------
+def folder_state(username):
+    import folders
+
+    def load():
+        try:
+            return folders.normalize(json.loads(db.get_pref(username, "folders", "{}")))
+        except ValueError:
+            return folders.empty()
+    return _get("folders", load)
+
+
+def save_folder_state(username, state):
+    db.set_pref(username, "folders", json.dumps(state))
+    _store()["folders"] = state
+
+
 # --- skills people create themselves (steps, drills, own pictures), as JSON in preferences ------
 def custom_skills(username):
     def load():

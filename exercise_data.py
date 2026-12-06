@@ -4,6 +4,7 @@ The upstream database only ships still photos (usually two per exercise: start
 and end position), so we download them on first view and stitch them into a
 small looping GIF.
 """
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -109,8 +110,10 @@ def _gif_demo(f):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def make_custom(name, muscle, equipment, hold, steps, photos, keep_demo=None):
-    """A custom exercise in the same shape as the database's. photos: up to two images (start, finish): uploaded
+def make_custom(name, muscle, equipment, hold, steps, photos, keep_demo=None, tags=None, source="", link=None):
+    """THE template for any exercise the person adds, from any source (own photos, GIFs, a video, a web page): one record
+    shape, tagged with the library's own muscle and equipment words, plus personal tags (tags) and where it came from
+    (source). A custom exercise in the same shape as the database's. photos: up to two images (start, finish): uploaded
     files, or photos it already had (base64 text, when editing)."""
     import base64
     import io
@@ -139,7 +142,25 @@ def make_custom(name, muscle, equipment, hold, steps, photos, keep_demo=None):
     return {"name": name, "id": f"custom-{slug}", "custom": True, "hold": bool(hold),
             "primaryMuscles": [muscle] if muscle else [], "secondaryMuscles": [], "equipment": equipment or "body only",
             "category": "strength", "level": "beginner",
-            "instructions": [x.strip() for x in steps.splitlines() if x.strip()], "photos": pics, "images": [], **({"demo": demo} if demo else {})}
+            "instructions": [x.strip() for x in steps.splitlines() if x.strip()], "photos": pics, "images": [], **({"demo": demo} if demo else {}),
+            "tags": clean_tags(tags), "source": (source or "")[:200],
+            **({"link": link} if link else {})}   # link: a video on another site, shown with that site's own player
+
+
+def clean_tags(tags, limit=8):
+    """Personal tags: trimmed, one space between words, 20 characters, no repeats (any capitals), at most `limit`."""
+    out, seen = [], set()
+    for t in tags or []:
+        t = re.sub(r"\s+", " ", str(t)).strip()[:20]
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out[:limit]
+
+
+def all_tags():
+    """Every personal tag already used on the person's own exercises, for suggestions."""
+    return sorted({t for e in custom_list() for t in e.get("tags", [])}, key=str.lower)
 
 
 def _custom_media(exercise, size=None, labels=False):

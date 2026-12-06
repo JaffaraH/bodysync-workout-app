@@ -1,4 +1,5 @@
 """Small shared UI helpers so every page behaves the same way."""
+import contextlib
 import html
 import re
 from datetime import date
@@ -94,7 +95,8 @@ div.st-key-keep-pause-more div[data-testid="stHorizontalBlock"] > div[data-testi
 div[class*="st-key-keep-fb-day-"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
 div.st-key-keep-nu-meal div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
 div[class*="st-key-keep-plan-amt-"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
-div[class*="st-key-keep-skpair-"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]
+div[class*="st-key-keep-skpair-"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"],
+div[class*="st-key-keep-pair-"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]
 { flex: 1 1 0 !important; width: auto !important; }
 [class*="st-key-keep-"] [data-testid="stColumn"]:first-child { flex: 0 0 auto !important; }
 [class*="st-key-keep-"] [data-testid="stColumn"]:not(:first-child):not(:last-child) { flex: 1 1 0 !important; }
@@ -432,6 +434,64 @@ def flames(dots, today=None):
     st.html(f'<div class="bs-flames" role="img" aria-label="Days trained this week: {label}">{cells}</div>')
 
 
+# --- Undo: anything the person removes can be brought back for a short while --------------------------------------
+UNDO_SECONDS = 30
+
+
+def offer_undo(label, restore):
+    """TEMPLATE for every removal (exercise, playlist, folder...). Call it right after deleting:
+
+        ui.offer_undo(f"{name} removed", lambda: put_it_back())
+
+    restore() must put back everything the removal took away. The matching ui.undo_bar() (drawn at the top of the page the
+    person lands on) shows "Removed ... Undo" for UNDO_SECONDS, then it is gone for good. Only the newest removal is kept."""
+    import time
+    st.session_state["_undo"] = {"label": label, "restore": restore, "t": time.time()}
+
+
+def _undo_now():
+    undo = st.session_state.pop("_undo", None)
+    if undo:
+        undo["restore"]()
+        st.toast("Brought back", icon=":material/undo:")
+
+
+def undo_bar():
+    """The "Removed ... Undo" bar, while the last removal is still fresh (see offer_undo). Draws nothing otherwise."""
+    import time
+    undo = st.session_state.get("_undo")
+    if not undo:
+        return
+    left = UNDO_SECONDS - (time.time() - undo["t"])
+    if left <= 0:
+        st.session_state.pop("_undo", None)
+        return
+    with st.container(border=True, key="keep-undo"):
+        st.markdown(md_escape(undo["label"]))
+        st.button(f"Undo ({int(left)}s)", icon=":material/undo:", key="undo_btn", on_click=_undo_now, width="stretch")
+
+
+def link_demo(ex, height=220):
+    """TEMPLATE for a move that lives on another site (YouTube, Pinterest, Instagram...). Shows that site's own player
+    (YouTube plays only the part the person chose, on a loop) or, where the site has no player we can use, a button that opens
+    it. Returns True when it drew something, so every screen can do:  if not ui.link_demo(ex): ...show the picture..."""
+    link = (ex or {}).get("link")
+    if not link:
+        return False
+    import link_meta
+    src = link_meta.player_src(link)
+    if src:
+        (st.iframe if hasattr(st, "iframe") else st.components.v1.iframe)(src, height=height)
+    else:
+        st.link_button(f"Open on {link.get('kind', 'the site').title()}", link.get("url", ""), icon=":material/open_in_new:",
+                       width="stretch")
+    # sites whose player can't start mid-video (Pinterest, Instagram...): say where this move is instead
+    a, b = link_meta._int(link.get("start")), link_meta._int(link.get("end"))
+    if link.get("kind") != "youtube" and b > a:
+        st.caption(f"This move is at {a // 60}:{a % 60:02d} to {b // 60}:{b % 60:02d} of the video.")
+    return True
+
+
 def empty_state(title, hint, icon="eco"):
     """A calm 'nothing here yet' message. Distinct from errors and loading."""
     with st.container(border=True):
@@ -471,10 +531,10 @@ def ai_key_notice(username=None):
             st.session_state["ai_show_own"] = True
             st.rerun()
         return
-    with st.container(border=True):
-        st.markdown("**:material/key: AI isn't set up on this copy yet**")
-        st.caption("The person running this app can add one free Gemini key for everyone (see DEPLOY.md). "
-                   "Or paste your own free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey); "
+    # One quiet line that opens on tap: the AI parts are optional, so they should not push the real content down the screen
+    with st.expander("Turn on AI (optional)", icon=":material/key:"):
+        st.caption("AI isn't set up on this copy yet. The person running this app can add one free Gemini key for everyone "
+                   "(see DEPLOY.md). Or paste your own free key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey); "
                    "it stays in this browser session only and is never saved.")
         _own_key_box(border=False)
 
@@ -704,8 +764,80 @@ def tap_row(key, img, title, detail, kicker="", kicker_state="", action=None, ic
             cols[2].html(f'<div style="text-align:right;{style};font-family:\'Material Symbols Rounded\';font-size:26px">'
                          f'{html.escape(end or "chevron_right")}</div>')
         with st.container(key=f"open-{key}"):
-            opened = st.button(f"Open {title}", key=f"tapopen-{key}")
+            # the label is Markdown: escape it, so a name typed by a person can never become a link or picture here
+            opened = st.button(f"Open {md_escape(title)}", key=f"tapopen-{key}")
     return opened, acted
+
+
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]()#!|<>~$:&])")
+
+
+def md_escape(text):
+    """Text typed by a person (a folder or playlist name), made safe to put inside st.title / st.write / st.toast.
+    Those render Markdown, so without this a name like "[click](http://x)" or "![](http://x)" would become a live
+    link or a picture loaded from another site. Backslash-escaping keeps every character visible and inert."""
+    return _MD_SPECIAL.sub(r"\\\1", str(text))
+
+
+@contextlib.contextmanager
+def pair(key):
+    """TEMPLATE for two buttons side by side (Edit / Remove, Rename / Remove folder, New playlist / New folder).
+    Always the same width as each other and as wide as the page, also on a phone (see DESIGN.md, Buttons).
+    Use it instead of st.columns(2) for buttons, so a new pair can never end up narrow and left-aligned:
+
+        with ui.pair("fo-actions") as (left, right):
+            left.button("Rename", width="stretch")
+            right.button("Remove", width="stretch")
+
+    key must be unique on the page. The "keep-pair-" prefix is what the shared CSS above matches.
+    """
+    with st.container(key=f"keep-pair-{key}"):
+        yield st.columns(2)
+
+
+def name_dialog(title, label, key, on_save, value="", placeholder="", max_chars=None, save_label="Save"):
+    """Open a pop-up with one text box (a name) and Save / Cancel. One template for every "name this" moment
+    (new folder, rename folder, later: rename playlist).
+
+    on_save(text) does the saving and returns an error message, or "" when it worked. A message is shown right
+    under the button and the pop-up stays open; "" closes it. key is the text box's session key (must be unique per
+    use). Streamlit facts this relies on (checked against its docs and forum): a dialog is a fragment, so a click
+    inside it reruns only the dialog (errors can be drawn in the same run), and a plain st.rerun() closes it.
+    """
+    # This outer function only runs when the pop-up is opened (clicks inside it re-run _body alone), so this is the
+    # place to forget text left in the box by a pop-up that was closed with the X.
+    st.session_state.pop(key, None)
+
+    @st.dialog(title)
+    def _body():
+        text = st.text_input(label, value=value, key=key, placeholder=placeholder, max_chars=max_chars)
+        if st.button(save_label, type="primary", width="stretch", key=f"{key}_ok"):
+            err = on_save(text)
+            if err:
+                st.error(err)
+            else:
+                st.session_state.pop(key, None)  # so the next time it opens empty, not with old text
+                st.rerun()
+        if st.button("Cancel", width="stretch", key=f"{key}_no"):
+            st.session_state.pop(key, None)
+            st.rerun()
+
+    _body()
+
+
+def confirm_dialog(title, message, confirm_label, key, on_confirm, keep_label="Keep it"):
+    """Open a pop-up that asks before something is removed. on_confirm() runs only on the confirm button, and the
+    pop-up then closes. key must be unique per use. Same pattern as name_dialog."""
+    @st.dialog(title)
+    def _body():
+        st.write(message)
+        if st.button(confirm_label, type="primary", width="stretch", key=f"{key}_ok"):
+            on_confirm()
+            st.rerun()
+        if st.button(keep_label, width="stretch", key=f"{key}_no"):
+            st.rerun()
+
+    _body()
 
 
 def back_to_you(pages, forms=()):

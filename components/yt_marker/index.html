@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- "Watch and tap": a YouTube player with big buttons to mark where each workout move starts and ends.
+     The person watches (at 1x, 1.5x or 2x, skipping the talking) and taps; we send back [{start, end}] seconds.
+     Nothing from the video is downloaded: this is YouTube's own embedded player (its IFrame API).
+     Streamlit component protocol, written by hand so no build step is needed:
+       -> {type:"streamlit:componentReady", apiVersion:1}    <- {type:"streamlit:render", args:{video_id, marks}}
+       -> {type:"streamlit:setComponentValue", value, dataType:"json"}   -> {type:"streamlit:setFrameHeight", height} -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --p:#7C3AED; }
+  body { margin:0; font:15px Inter,system-ui,sans-serif; color:#1B1740; }
+  @media (prefers-color-scheme: dark) { body { color:#EDEBFF; } .chip { background:#1f1c3d !important; } }
+  #player { width:100%; aspect-ratio:16/9; border-radius:14px; overflow:hidden; background:#000; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  button { flex:1; border:1px solid #DDD6FE; background:transparent; color:inherit; border-radius:12px; padding:10px 6px; font:inherit; font-weight:600; }
+  button.on { background:var(--p); color:#fff; border-color:var(--p); }
+  #mark { width:100%; margin-top:8px; padding:16px 8px; font-size:17px; background:var(--p); color:#fff; border:0; }
+  #mark.end { background:#DB2777; }
+  .chip { display:flex; align-items:center; justify-content:space-between; margin-top:6px; padding:8px 12px; border-radius:12px; background:#EDE9FE; }
+  .chip button { flex:none; border:0; padding:2px 10px; font-size:18px; }
+  small { opacity:.7; display:block; margin-top:8px; }
+</style></head>
+<body>
+<div id="player"></div>
+<div class="row"><button data-s="1" class="on">1x</button><button data-s="1.5">1.5x</button><button data-s="2">2x</button>
+  <button id="back">-10s</button><button id="fwd">+10s</button></div>
+<button id="mark">Add this move</button>
+<div class="row" id="lenrow"><button data-l="5">5 s loop</button><button data-l="10" class="on">10 s loop</button><button data-l="20">20 s loop</button>
+  <button id="precise">I'll mark the end</button></div>
+<small id="hint">Watch (2x skips the talking). When the instructor starts showing a move, tap <b>Add this move</b>: we keep a short
+  silent loop of just that move, so you do it at your own pace.</small>
+<div id="list"></div>
+<script>
+  const send = (type, extra) => window.parent.postMessage(Object.assign({isStreamlitMessage:true, type}, extra), "*");
+  const HINT = document.getElementById("hint").innerHTML;
+  let marks = [], open = null, player = null, videoId = null, loopLen = 10, precise = false;
+  const fmt = s => Math.floor(s/60) + ":" + String(Math.floor(s%60)).padStart(2, "0");
+  function paint() {
+    const m = document.getElementById("mark");
+    m.textContent = precise ? (open === null ? "Move starts here" : "Move ends here (started " + fmt(open) + ")") : "Add this move";
+    m.className = open === null ? "" : "end";
+    document.getElementById("list").innerHTML = marks.map((x, i) =>
+      `<div class="chip"><span>Move ${i+1}: ${fmt(x.start)} to ${fmt(x.end)}</span><button data-i="${i}" aria-label="Remove">&times;</button></div>`).join("");
+    fit();
+  }
+  // Report the real height to Streamlit. Measured again whenever the layout changes (player loads, chips added),
+  // so the big "Add this move" button is never cut off.
+  function fit() { send("streamlit:setFrameHeight", {height: Math.ceil(document.documentElement.getBoundingClientRect().height) + 16}); }
+  new ResizeObserver(fit).observe(document.body);
+  function emit() { send("streamlit:setComponentValue", {value: marks, dataType: "json"}); paint(); }
+  // Until YouTube's player says it is ready, tapping would do nothing; tell the person instead of failing silently.
+  let ready = false;
+  function status(msg) { const h = document.getElementById("hint"); h.dataset.msg = msg; h.style.color = msg ? "#DB2777" : ""; h.innerHTML = msg || HINT; fit(); }
+  document.getElementById("mark").onclick = () => {
+    if (!ready) { status("The video is still loading. Give it a moment, then tap again."); return; }
+    const t = Math.floor(player.getCurrentTime());
+    if (!precise) { marks.push({start: t, end: t + loopLen}); marks.sort((a, b) => a.start - b.start); emit(); return; }
+    if (open === null) { open = t; paint(); return; }
+    if (t > open) { marks.push({start: open, end: t}); marks.sort((a, b) => a.start - b.start); }
+    open = null; emit();
+  };
+  document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => {
+    loopLen = +b.dataset.l; document.querySelectorAll("[data-l]").forEach(x => x.classList.toggle("on", x === b));
+  });
+  document.getElementById("precise").onclick = e => {
+    precise = !precise; open = null; e.target.classList.toggle("on", precise);
+    document.getElementById("lenrow").querySelectorAll("[data-l]").forEach(x => x.style.display = precise ? "none" : "");
+    paint();
+  };
+  document.getElementById("list").onclick = e => { const i = e.target.dataset.i; if (i !== undefined) { marks.splice(+i, 1); emit(); } };
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => {
+    player && player.setPlaybackRate(+b.dataset.s);
+    document.querySelectorAll("[data-s]").forEach(x => x.classList.toggle("on", x === b));
+  });
+  document.getElementById("back").onclick = () => player && player.seekTo(Math.max(0, player.getCurrentTime() - 10), true);
+  document.getElementById("fwd").onclick = () => player && player.seekTo(player.getCurrentTime() + 10, true);
+  function load(id) {
+    videoId = id;
+    const go = () => {
+      player = new YT.Player("player", {videoId: id, playerVars: {playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin},
+        events: {onReady: () => { ready = true; status(""); },
+                 // 2 bad id, 5 player problem, 100 removed, 101/150/153 the owner blocks embedding
+                 onError: e => status("YouTube won't play this video here (code " + e.data + "). Paste its chapters below, or use the whole video.")}});
+    };
+    if (window.YT && YT.Player) return go();
+    window.onYouTubeIframeAPIReady = go;
+    const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+  }
+  window.addEventListener("message", e => {
+    if (!e.data || e.data.type !== "streamlit:render") return;
+    const a = e.data.args || {};
+    if (a.video_id && a.video_id !== videoId) { load(a.video_id); marks = a.marks || []; paint(); }
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  paint();
+</script></body></html>

@@ -66,4 +66,10 @@ try:
 except ValueError as e:
     assert "too big" in str(e)
 
+# personal tags and source ride along on every custom exercise, cleaned: trimmed, no repeats, capped
+make_custom = exercise_data.make_custom
+t = make_custom("Tagged move", "chest", "body only", False, "", [], tags=[" Warm  up ", "warm up", "Home", ""], source="https://a.com")
+assert t["tags"] == ["Warm up", "Home"] and t["source"] == "https://a.com"
+assert make_custom("Plain", "chest", "body only", False, "", [])["tags"] == []
+assert len(make_custom("Many", None, None, False, "", [], tags=[f"t{i}" for i in range(20)])["tags"]) == 8
 print("all passed")

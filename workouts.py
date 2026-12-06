@@ -13,8 +13,7 @@ SECTIONS = ["Explore", "Saved", "Yours"]
 def workouts_page(username, pages):
     ui.back_to_you(pages, forms=("ex_new", "yc_new", "ex_bulk", "yc_bulk"))  # Back closes an open create form first
     st.title("Exercise library")
-    st.caption("Save keeps an exercise here under Saved (and in Filters > Saved only when you build a playlist). "
-               "Add to playlist puts it in one of your playlists in Library.")
+    st.caption("Look up any move. Save it for later, or add it to a playlist.")
     section = st.segmented_control("Section", SECTIONS, default=SECTIONS[0], key="wk_section", label_visibility="collapsed")
     if (section or SECTIONS[0]) == "Saved":
         saved_workouts_view(username, pages)
@@ -63,7 +62,9 @@ def exercise_card(username, exercise, prefix, pages=None):
         img_col, info_col = st.columns([1, 1.3])
         with img_col:
             gif = exercise_gif(exercise)
-            if gif:
+            if ui.link_demo(exercise, height=160):
+                pass
+            elif gif:
                 ui.demo(gif)
             else:
                 st.caption("No demo image for this exercise yet.")
@@ -113,19 +114,7 @@ def explore_workouts(username, pages=None):
     sig_extra = tuple(tuple(st.session_state.get(f"ex_{k}") or ()) for k in ("mus", "eq", "cat", "lvl")) + (
         bool(st.session_state.get("ex_saved")),)
 
-    left, right = st.columns([3, 1], vertical_alignment="center")
-    left.caption(f"{len(filtered)} exercise{'s' if len(filtered) != 1 else ''}"
-                )
-    if right.button("Check for new exercises", icon=":material/sync:", width="stretch", help="Looks for exercises added to the open Free Exercise DB."):
-        with st.spinner("Checking for updates..."):
-            result = update_database()
-        if result["status"] == "offline":
-            st.toast("Couldn't reach the exercise database. Are you online?", icon=":material/warning:")
-        elif result["added"]:
-            st.toast(f"{len(result['added'])} new exercise(s): {', '.join(result['added'][:3])}", icon="🆕")
-            st.rerun()
-        else:
-            st.toast("You're up to date.", icon=":material/check_circle:")
+    st.caption(f"{len(filtered)} exercise{'s' if len(filtered) != 1 else ''}")
 
     if not filtered:
         ui.empty_state("No exercises match", "Try a shorter search or remove a filter.", icon="search")
@@ -157,6 +146,18 @@ def explore_workouts(username, pages=None):
     if next_col.button("Next", icon=":material/arrow_forward:", icon_position="right", disabled=page >= pages_total, width="stretch"):
         st.session_state["ex_page"] = page + 1
         st.rerun()
+    # a rare chore, so it lives at the bottom, out of the way of the list
+    if st.button("Check for new exercises", icon=":material/sync:", type="tertiary", key="ex_sync",
+                 help="Looks for exercises added to the open Free Exercise DB."):
+        with st.spinner("Checking for updates..."):
+            result = update_database()
+        if result["status"] == "offline":
+            st.toast("Couldn't reach the exercise database. Are you online?", icon=":material/warning:")
+        elif result["added"]:
+            st.toast(f"{len(result['added'])} new exercise(s): {', '.join(result['added'][:3])}", icon="🆕")
+            st.rerun()
+        else:
+            st.toast("You're up to date.", icon=":material/check_circle:")
 
 
 # --- Saved --------------------------------------------------------------------
@@ -182,6 +183,7 @@ def yours_view(username):
     import exercise_picker
     from exercise_data import custom_list, mini_url, set_custom
 
+    ui.undo_bar()
     exercise_picker.create_form(username, "yc", load_exercises())
     mine = custom_list()
     if mine:
@@ -200,7 +202,8 @@ def yours_view(username):
             items = [x for x in mine if x["name"] != e["name"]]
             session_data.save_settings(username, custom_exercises=items)
             set_custom(items)
-            st.toast(f"{e['name']} removed. Workouts you already logged keep it.", icon=":material/check_circle:")
+            ui.offer_undo(f"{e['name']} removed. Workouts you already logged keep it.",
+                          lambda old=mine: (session_data.save_settings(username, custom_exercises=old), set_custom(old)))
             st.rerun()
         if opened:  # tap to edit: same form, filled in
             exercise_picker.start_edit("yc", e)

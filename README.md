@@ -56,7 +56,7 @@ Enter to skip).
 ## Run the tests
 
 ```bash
-for t in training skills drive db_contract research plan protein custom ai targets; do python tests/test_$t.py; done
+python tests/run_all.py   # compiles everything, runs pyflakes and every tests/test_*.py; must say ALL CLEAN
 ```
 
 ## Details

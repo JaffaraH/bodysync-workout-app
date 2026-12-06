@@ -86,11 +86,13 @@ Respect every dietary restriction strictly and flag common allergens."""
 
 
 def search_recipes(username, food, min_protein, calories, restrictions):
+    """Edamam recipe search. (Before: the protein filter read the `protein` module instead of min_protein, so every search
+    sent a nonsense filter.)"""
     params = {
         "q": food, "app_id": config.EDAMAM_APP_ID, "app_key": config.EDAMAM_APP_KEY, "type": "public",
     }
-    if protein:
-        params["nutrients[PROCNT]"] = f"{protein}+"
+    if min_protein:
+        params["nutrients[PROCNT]"] = f"{int(min_protein)}+"
     if calories:
         params["calories"] = calories
     labels = sorted({label for r in restrictions for label in HEALTH_LABELS[r]})

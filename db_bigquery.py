@@ -10,8 +10,8 @@ profiles and saved workouts keep working:
     <project>.bodysyncusers.user_workout   (username, workout_name, workout_playlist, reps, minutes, ss)
 
 Compatibility notes:
-* Passwords stay as unsalted SHA-256 hex, exactly as the original app stored
-  them, otherwise existing users could no longer log in.
+* Old passwords are unsalted SHA-256 hex (how the original app stored them). They still work, and each one is
+  re-saved as a salted, slow hash ("pbkdf2$salt$hash") the next time that person signs in. New accounts start with it.
 * user_workout columns are mapped the way the original app WROTE them:
   sets -> `reps`, reps -> `minutes`, minutes -> `ss`.
 * Missing dataset/tables are created automatically (CREATE ... IF NOT EXISTS);
@@ -27,6 +27,7 @@ exercised against a live BigQuery project.
 """
 import hashlib
 import hmac
+import os
 from functools import lru_cache
 
 from google.cloud import bigquery
@@ -89,7 +90,27 @@ def _q(sql_template, params=(), fetch=True):
 
 
 def _sha(password: str) -> str:
+    """The original app's unsalted hash. Kept only to recognise old accounts."""
     return hashlib.sha256(password.encode()).hexdigest()
+
+
+def _hash(password: str, salt: bytes = b"") -> str:
+    """Salted PBKDF2: 'pbkdf2$<salt hex>$<hash hex>'. The salt is random per password, so equal passwords differ."""
+    salt = salt or os.urandom(16)
+    return "pbkdf2$%s$%s" % (salt.hex(), hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000).hex())
+
+
+def _check(stored: str, password: str) -> tuple:
+    """(is it right, should it be re-saved in the new form). Constant-time compare for both forms."""
+    stored = stored or ""
+    if stored.startswith("pbkdf2$"):
+        try:
+            _, salt, _h = stored.split("$")
+            return hmac.compare_digest(_hash(password, bytes.fromhex(salt)), stored), False
+        except ValueError:
+            return False, False
+    ok = hmac.compare_digest(_sha(password), stored)
+    return ok, ok
 
 
 # --- accounts ---------------------------------------------------------------
@@ -101,7 +122,7 @@ def create_user(username: str, password: str):
         return False, "That username is already taken."
     _q(
         "INSERT INTO {t_user_info} (username, password) VALUES (@u, @p)",
-        [("u", "STRING", username), ("p", "STRING", _sha(password))],
+        [("u", "STRING", username), ("p", "STRING", _hash(password))],
         fetch=False,
     )
     return True, "Account created."
@@ -112,7 +133,13 @@ def verify_user(username: str, password: str) -> bool:
         "SELECT password FROM {t_user_info} WHERE username = @u LIMIT 1",
         [("u", "STRING", username.strip())],
     )
-    return bool(rows) and hmac.compare_digest(_sha(password), rows[0]["password"])
+    if not rows:
+        return False
+    ok, upgrade = _check(rows[0]["password"], password)
+    if ok and upgrade:   # an old-style hash: save it again in the salted form
+        _q("UPDATE {t_user_info} SET password = @p WHERE username = @u",
+           [("u", "STRING", username.strip()), ("p", "STRING", _hash(password))], fetch=False)
+    return ok
 
 
 # --- profile ----------------------------------------------------------------

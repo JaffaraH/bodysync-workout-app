@@ -273,7 +273,7 @@ def starter(username, pages, trained_today=False):
     minis = prepare_minis(exercises) if exercises else {}
     mins = today.workout_minutes(w)
     kicker = "Trained today" if trained_today else "Up next" if session_data.all_sets(username) else "Your first workout"
-    ui.hero(kicker, w["title"], f"{len(w['exercises'])} moves  ·  about {mins} min",
+    ui.hero(kicker, w["title"], f"{len(w['exercises'])} move{'s' if len(w['exercises']) != 1 else ''}  ·  about {mins} min",
             today.cover_url(w) or None)
     if not trained_today:
         def light_start(light):
