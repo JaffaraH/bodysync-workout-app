@@ -328,11 +328,18 @@ WELCOME_CSS = """<style>
 .ob-ft .v img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ob-ft .t { font-weight: 600; margin-top: .5rem; color: var(--sp-ink); }
 .ob-ft .d { font-size: .82rem; color: var(--sp-soft); margin-top: .1rem; }
-.ob-week { display: flex; gap: 5px; }
-.ob-week i { width: 15px; height: 34px; border-radius: 8px; background: rgba(139,92,246,.18); }
-.ob-week i.on { background: linear-gradient(180deg, #ec4899, #8b5cf6); }
-.ob-bars { display: flex; align-items: flex-end; gap: 7px; height: 56%; }
-.ob-bars i { width: 16px; border-radius: 6px 6px 3px 3px; background: linear-gradient(180deg, #ec4899, #8b5cf6); }
+.ob-cal { display: flex; gap: 4px; }
+.ob-cal span { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.ob-cal b { font-size: .72rem; font-weight: 600; color: var(--sp-soft); }
+.ob-cal i { width: 18px; height: 34px; border-radius: 9px; background: rgba(139,92,246,.18); }
+.ob-cal .on i { background: linear-gradient(180deg, #ec4899, #8b5cf6); }
+.ob-hero { position: relative; border-radius: 22px; overflow: hidden; aspect-ratio: 16/11; background: var(--sp-pickbg); margin-bottom: .6rem; }
+.ob-hero img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; display: block; }
+.ob-hero .x { position: absolute; inset: auto 0 0 0; padding: 2.2rem 1rem .9rem; color: #fff; background: linear-gradient(transparent, rgba(10,8,30,.78)); }
+.ob-hero .k { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
+.ob-hero .t { font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
+.ob-hero .d { font-size: .88rem; opacity: .9; }
+.ob-or { text-align: center; font-size: .85rem; color: var(--sp-soft); margin: 1.1rem 0 .6rem; }
 </style>"""
 
 
@@ -353,39 +360,39 @@ def _feature_tiles(username, pages, settings, ladders):
     lad = next((ladders[i] for i in settings.get("priority_skills", []) if i in ladders), None)
     skill_pic = pic(next((x["library"] for x in reversed(lad["steps"]) if x.get("library")), "Pushups")) if lad else pic("Pushups")
     days = SPREAD_FOR_TILE.get(int(settings.get("weekly_goal", 3)), [0, 2, 4])
-    tiles = [
-        ("wk", f'<img src="{html.escape(pic(starter["exercises"][0][0]) if starter else "")}" alt="">',
-         "Your first workout", f"Full body · {today.workout_minutes(starter)} min" if starter else "Ready when you are"),
-        ("plan", '<div class="ob-week">' + "".join(f'<i class="{"on" if d in days else ""}"></i>' for d in range(7)) + "</div>",
-         "Plan your week", "Pick your days"),
-        ("sk", f'<img src="{html.escape(skill_pic)}" alt="">', lad["title"] if lad else "Learn a skill",
-         "Step by step" if lad else "Push-ups, splits and more"),
-        ("pg", '<div class="ob-bars">' + "".join(f'<i style="height:{h}%"></i>' for h in (30, 45, 40, 62, 75, 100)) + "</div>",
-         "See your progress", "Every lift and step"),
-    ]
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    cal = ('<div class="ob-cal">' + "".join(f'<span class="{"on" if d in days else ""}"><b>{n[0]}</b><i></i></span>'
+                                            for d, n in enumerate(names)) + "</div>")
+    other = next((w.get("cover") for w in today.curated() if w["id"] != "full-bodyweight" and w.get("cover") and pic(w["cover"])), "")
+    second = (("sk", f'<img src="{html.escape(skill_pic)}" alt="">', lad["title"], "Your skill, step by step") if lad else
+              ("browse", f'<img src="{html.escape(pic(other))}" alt="">', "Browse workouts", "Pick one for today"))
+    tiles = [("plan", cal, "Plan my week", " · ".join(names[d] for d in days)), second]
     st.html(WELCOME_CSS)
+    if starter:  # ONE obvious first step (the way the best apps end setup): a real workout, ready to open
+        st.html(f'<div class="ob-hero"><img src="{html.escape(pic(starter["exercises"][0][0]))}" alt="">'
+                f'<div class="x"><div class="k">Start here</div><div class="t">{html.escape(starter.get("title") or "Your first workout")}</div>'
+                f'<div class="d">Full body · {today.workout_minutes(starter)} min · no equipment needed</div></div></div>')
+        if st.button("See your first workout", type="primary", icon=":material/play_arrow:", key="ob_tile_wk", width="stretch"):
+            leave(t_phase="template", t_tpl=starter["id"], t_tpl_from="home")
+            ui.to_workout(pages)
+    st.html('<div class="ob-or">Or set up first</div>')
     with st.container(key="ob-tiles"):
-        for row in (tiles[:2], tiles[2:]):
-            cols = st.columns(2)
-            for col, (k, visual, title, desc) in zip(cols, row):
-                col.html(f'<div class="ob-ft"><div class="v">{visual}</div><div class="t">{html.escape(title)}</div>'
-                         f'<div class="d">{html.escape(desc)}</div></div>')
-                if col.button(title, key=f"ob_tile_{k}"):
-                    if k == "wk" and starter:
-                        leave(t_phase="template", t_tpl=starter["id"], t_tpl_from="home")
-                        ui.to_workout(pages)
-                    elif k == "plan":
-                        leave(t_phase="plan")
-                        ui.to_workout(pages)
-                    elif k == "sk":  # your skill in progress, or Explore (where Create your own is first)
-                        leave(sk_tab_next=1 if lad else 0)
-                        st.switch_page(pages["skills"])
-                    else:
-                        leave()
-                        st.switch_page(pages["progress"])
-            st.write("")
+        cols = st.columns(2)
+        for col, (k, visual, title, desc) in zip(cols, tiles):
+            col.html(f'<div class="ob-ft"><div class="v">{visual}</div><div class="t">{html.escape(title)}</div>'
+                     f'<div class="d">{html.escape(desc)}</div></div>')
+            if col.button(title, key=f"ob_tile_{k}"):
+                if k == "plan":
+                    leave(t_phase="plan")
+                    ui.to_workout(pages)
+                elif k == "sk":  # your skill in progress
+                    leave(sk_tab_next=1)
+                    st.switch_page(pages["skills"])
+                else:
+                    leave()
+                    st.switch_page(pages["workout"])
     with st.container(key="ob-foot"):
-        if st.button("Go to Home", type="primary", icon=":material/arrow_forward:", key="ob_go", width="stretch"):
+        if st.button("Go to Home", type="tertiary", key="ob_go", width="stretch"):
             leave()
             st.rerun()
 
@@ -405,7 +412,7 @@ def welcome(username, pages, settings, ladders):
         with st.container(key="ob-main"):
             st.html('<div class="ob-end"></div>')
             st.html(f'<div class="bs-ob-intro-h bs-fade">{html.escape("You're set, " + name if name else "You're set")}</div>')
-            st.html('<p class="bs-ob-sub">Here\'s what you can do. Tap any of them to look around.</p>')
+            st.html('<p class="bs-ob-sub">Your first workout is ready. Start there, or set things up first.</p>')
             _feature_tiles(username, pages, settings, ladders)
             st.html('<div class="ob-end"></div>')
         _side(len(STEPS), answers, kicker="All set")
