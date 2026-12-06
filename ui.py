@@ -665,13 +665,13 @@ TAB_CSS = """
 .st-key-bs-more [data-testid="stPageLink"] a { padding: .7rem .2rem; border-bottom: 1px solid rgba(139,92,246,.14); border-radius: 0; }
 @media (max-width: 1023px) {
   header[data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none !important; }
-  .block-container { padding-bottom: 6.5rem !important; padding-top: 1.25rem !important; }
-  .st-key-bs-tabbar { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 !important; position: fixed; left: 0; right: 0; bottom: 0;
+  .block-container { padding-bottom: calc(6.5rem + var(--bs-lift, 0px)) !important; padding-top: 1.25rem !important; }
+  .st-key-bs-tabbar { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 !important; position: fixed; left: 0; right: 0; bottom: var(--bs-lift, 0px);
     z-index: 999; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); box-sizing: border-box; width: 100% !important;
     background: color-mix(in srgb, var(--bs-tab-bg) 86%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border-top: 1px solid var(--bs-tab-line); }
   .st-key-bs-tabbar > div { width: auto !important; min-width: 0; }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-bs-donebar) { bottom: calc(66px + env(safe-area-inset-bottom)) !important; }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-bs-donebar) { bottom: calc(66px + var(--bs-lift, 0px) + env(safe-area-inset-bottom)) !important; }
   .st-key-bs-tabbar [data-testid="stPageLink"] a { flex-direction: column; gap: 2px; padding: 6px 2px; min-height: 52px; justify-content: center; border-radius: 12px; background: transparent !important; }
   .st-key-bs-tabbar [data-testid="stPageLink"] a span[data-testid="stIconMaterial"] { font-size: 24px; color: var(--bs-tab-off) !important; }
   .st-key-bs-tabbar [data-testid="stPageLink"] a p { font-size: .68rem !important; font-weight: 600; color: var(--bs-tab-off) !important; white-space: nowrap; margin: 0; }
@@ -701,8 +701,8 @@ BAR_CSS = """<style>
 .bs-cbar .d { font-size: .82rem; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .block-container { padding-bottom: 9rem !important; }
 @media (max-width: 1023px) {
-  [data-testid="stLayoutWrapper"]:has(> .st-key-bs-cbar) { bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .block-container { padding-bottom: 12rem !important; }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-bs-cbar) { bottom: calc(72px + var(--bs-lift, 0px) + env(safe-area-inset-bottom)); }
+  .block-container { padding-bottom: calc(12rem + var(--bs-lift, 0px)) !important; }
 }
 </style>"""
 
@@ -914,6 +914,10 @@ def tab_bar(pages, current=None, keys=("home", "workout", "lifts", "skills", "pr
     st.html("<style>:root { --bs-tab-bg: %s; --bs-tab-line: %s; --bs-tab-off: %s; --bs-tab-on: %s; }</style>" % (
         ("#0A0A14", "rgba(237,235,255,.12)", "#8C87B5", "#C4A1FF") if dark else ("#FFFFFF", "rgba(27,23,64,.10)", "#7A759C", "#7C3AED")))
     st.markdown(TAB_CSS, unsafe_allow_html=True)
+    # On Streamlit Community Cloud a "Created by / Hosted with Streamlit" badge is drawn over the bottom of the app, outside
+    # our page, and hid this bar. Inside that frame we lift the bar (and the bars pinned above it) clear of the badge.
+    st.html("<script>try{if(window.self!==window.top&&/streamlit\\.app$/.test(location.hostname))"
+            "document.documentElement.style.setProperty('--bs-lift','56px')}catch(e){}</script>", unsafe_allow_javascript=True, width=1)
     if current in keys:
         n = keys.index(current) + 1
         sel = f".st-key-bs-tabbar > div:nth-child({n}) a"
