@@ -14,6 +14,7 @@ from datetime import date
 
 import streamlit as st
 
+import cardio
 import session_data
 import skills_logic as sk
 import training
@@ -74,18 +75,148 @@ def options(username):
     out += [(f"cur:{w['id']}", w["title"]) for w in today.curated()]
     out += [(f"sk:{lid}", f"Practise: {lad['title']}") for lid, lad in _active_skills(username)]
     out += [(f"walk:{k}", v[0]) for k, v in WALKS.items()]
+    out += [(f"iv:{n}", f"Interval: {n}") for n in cardio.clean_saved(session_data.settings(username).get("cardio_plans"))]
     return out
 
 
-def get(username):
-    """The saved plan with anything that no longer exists (a removed routine or skill) dropped."""
-    raw = session_data.settings(username).get("week_plan") or {}
+WHENS = ["Morning", "Afternoon", "Evening", "Anytime"]
+MAX_SESSIONS, MAX_ITEMS = 4, 6
+
+
+def clean_sessions(raw, valid):
+    """A day's sessions from whatever was saved: [{"when": "Morning", "items": [key, ...]}], in time-of-day order.
+    Unknown times become Anytime, keys that no longer exist or are 'rest' are dropped, empty sessions vanish, and a day
+    holds at most MAX_SESSIONS sessions of MAX_ITEMS items. Junk of any shape gives []."""
+    out = []
+    for s in raw if isinstance(raw, list) else []:
+        if not isinstance(s, dict):
+            continue
+        items = [k for k in (s.get("items") if isinstance(s.get("items"), list) else []) if isinstance(k, str) and k in valid
+                 and k != REST][:MAX_ITEMS]
+        if items:
+            out.append({"when": s.get("when") if s.get("when") in WHENS else "Anytime", "items": items})
+    out.sort(key=lambda s: WHENS.index(s["when"]))  # stable: two Morning sessions stay in the order they were added
+    return out[:MAX_SESSIONS]
+
+
+def legacy_sessions(main, then=None, skill=None):
+    """The one-item-per-day plans saved before sessions existed: main workout, then a second part, then a skill."""
+    items = [k for k in (main, then, skill) if k and k != REST]
+    return [{"when": "Anytime", "items": list(dict.fromkeys(items))}] if items else []
+
+
+def all_sessions(username):
+    """{weekday: [sessions]} for every planned day. Uses saved sessions; days from an older plan are converted."""
+    cfg = session_data.settings(username)
     valid = {k for k, _ in options(username)}
-    return {d: k for d, k in raw.items() if k in valid and k != REST}
+    saved = cfg.get("week_sessions") if isinstance(cfg.get("week_sessions"), dict) else None
+    out = {}
+    if saved is not None:
+        for d in range(7):
+            s = clean_sessions(saved.get(str(d)), valid)
+            if s:
+                out[d] = s
+        return out
+    raw = cfg.get("week_plan") if isinstance(cfg.get("week_plan"), dict) else {}
+    then = cfg.get("week_then") if isinstance(cfg.get("week_then"), dict) else {}
+    skill = cfg.get("week_skill") if isinstance(cfg.get("week_skill"), dict) else {}
+    for d in range(7):
+        main = raw.get(str(d))
+        if main in valid:
+            s = clean_sessions(legacy_sessions(main, then.get(str(d)), skill.get(str(d))), valid)
+            if s:
+                out[d] = s
+    return out
+
+
+def sessions(username, day):
+    return all_sessions(username).get(int(day), [])
+
+
+def get(username):
+    """{"0": key} the first thing planned each day (what older screens show), with anything that no longer exists dropped."""
+    return {str(d): s[0]["items"][0] for d, s in all_sessions(username).items()}
 
 
 def save(username, plan):
-    session_data.save_settings(username, week_plan={d: k for d, k in plan.items() if k and k != REST})
+    """Save a one-item-per-day plan ({day: key}: the suggestion, or 'put this playlist on Tuesday'). A day whose first item
+    is unchanged keeps all its sessions; a changed day gets the new item in place of the first one (its other items stay);
+    a day left out is cleared."""
+    had = all_sessions(username)
+    out = {}
+    for d, k in plan.items():
+        if not k or k == REST:
+            continue
+        d = int(d)
+        cur = had.get(d)
+        if not cur:
+            out[d] = legacy_sessions(k)
+        else:
+            cur = [dict(s, items=list(s["items"])) for s in cur]
+            cur[0]["items"][0] = k
+            out[d] = cur
+    save_sessions(username, out)
+
+
+def swap_days(username, a, b):
+    """Swap everything planned on two weekdays (all their sessions)."""
+    had = all_sessions(username)
+    new = {d: v for d, v in had.items() if d not in (a, b)}
+    if a in had:
+        new[b] = had[a]
+    if b in had:
+        new[a] = had[b]
+    save_sessions(username, new)
+
+
+def save_sessions(username, by_day):
+    """Save {weekday: [sessions]}. Also keeps the old one-item-per-day fields in step, so nothing reading them breaks."""
+    valid = {k for k, _ in options(username)}
+    clean = {}
+    for d, s in (by_day or {}).items():
+        c = clean_sessions(s, valid)
+        if c:
+            clean[int(d)] = c
+    session_data.save_settings(username, week_sessions={str(d): s for d, s in clean.items()},
+                               week_plan={str(d): s[0]["items"][0] for d, s in clean.items()}, week_then={}, week_skill={})
+
+
+def replace_item(draft, day, key, at=(0, 0)):
+    """Put `key` where the item at (session, item) of that day was; with no such place, add it to the day. Works on the
+    planner's unsaved draft {day: [sessions]} in place."""
+    sess = draft.setdefault(int(day), [])
+    si, ii = at
+    if 0 <= si < len(sess) and 0 <= ii < len(sess[si]["items"]):
+        sess[si]["items"][ii] = key
+    elif sess and len(sess[0]["items"]) < MAX_ITEMS:
+        sess[0]["items"].append(key)
+    else:
+        sess.append({"when": "Anytime", "items": [key]})
+
+
+def session_walk_minutes(by_day):
+    """About 30 minutes for each walk item planned in the draft week."""
+    return 30 * sum(1 for ss in (by_day or {}).values() if isinstance(ss, list) for s in ss if isinstance(s, dict)
+                    for k in (s.get("items") or []) if isinstance(k, str) and k.startswith("walk:"))
+
+
+def sessions_title(username, found, short=False):
+    """'Lower body + Incline 30' for one session, or 'Morning: Push-up + Pull-up, Afternoon: Lower body + Incline 30'."""
+    parts = []
+    for s in found:
+        names = " + ".join(label(username, k).replace("Practise: ", "") for k in s["items"])
+        parts.append(names if len(found) == 1 else f"{s['when']}: {names}")
+    return (", " if short else "  ·  ").join(parts)
+
+
+def day_items(username, day):
+    """Every item planned on a day, in order, as (when, key)."""
+    return [(s["when"], k) for s in sessions(username, day) for k in s["items"]]
+
+
+def day_title(username, day, short=False):
+    """'Lower body + Incline 30' for one session, or 'Morning: Push-up + Pull-up, Afternoon: Lower body + Incline 30'."""
+    return sessions_title(username, sessions(username, day), short)
 
 
 def default_goals(username):
@@ -202,6 +333,17 @@ def describe(username, key):
         ex = find_exercise(WALK_PICTURE[ref])
         mini_ = mini_url(ex) if ex else None
         return title, anim_url(ex, labels=False) if ex else None, meta, [(mini_, a, b) for a, b in steps]
+    if kind == "iv":
+        saved = cardio.clean_saved(session_data.settings(username).get("cardio_plans")).get(ref)
+        if not saved:
+            return None
+        built = cardio.rows_to_plan(saved["rows"], saved["warm"], saved["cool"])
+        ex = find_exercise(WALK_PICTURE["intervals"])
+        mini_ = mini_url(ex) if ex else None
+        rows = [(mini_, f"{s.name} {cardio.clock(s.secs)}", cardio.pace(s) or ("Easy" if s.kind != "hard" else "Hard"))
+                for s in built[:12]]
+        return (ref, anim_url(ex, labels=False) if ex else None,
+                f"{len(cardio.work_parts(built))} parts  ·  about {max(1, round(cardio.total(built) / 60))} min", rows)
     if kind == "cur":
         w = next((x for x in today.curated() if x["id"] == ref), None)
         if not w:
@@ -359,6 +501,13 @@ def _start_one(username, pages, key):
     if kind == "walk":
         st.session_state.update(t_phase="walk", t_walk=ref)
         ui.to_workout(pages)
+    if kind == "iv":  # open the interval timer with this saved plan already loaded (warm up can be set to 0 to skip it)
+        saved = cardio.clean_saved(session_data.settings(username).get("cardio_plans")).get(ref)
+        if saved:
+            st.session_state.update(t_phase="walk", t_walk="intervals", cw_rows=[dict(r) for r in saved["rows"]],
+                                    cw_src=[dict(r) for r in saved["rows"]], cw_warm=saved["warm"], cw_cool=saved["cool"],
+                                    cw_ver=st.session_state.get("cw_ver", 0) + 1, cw_picked=f"s:{ref}", cw_target=0.0)
+            ui.to_workout(pages)
     if kind == "cur":
         w = next((x for x in today.curated() if x["id"] == ref), None)
         if w:
@@ -417,8 +566,7 @@ def week_html(username, plan, dots):
             continue
         state = "done" if dots[d] else "today" if d == today_i else "past" if d < today_i else ""
         mark = {"done": "Done", "today": "Today"}.get(state, "")
-        then = then_key(username, d)
-        name = label(username, key) + (f" then {label(username, then)}" if then else "")
+        name = day_title(username, d, short=True)
         rows.append(f'<div class="bs-wp {state}"><span class="dd">{DAYS[d][:3]}</span>'
                     f'<span class="tt">{html.escape(name)}</span><span class="mk">{mark}</span></div>')
     css = ("<style>.bs-wp{display:flex;align-items:center;gap:.8rem;padding:.6rem 0;border-bottom:1px solid rgba(139,92,246,.14)}"

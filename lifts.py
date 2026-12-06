@@ -420,12 +420,7 @@ def _week_rows(username, pages, plan, live=True):
             continue
         info = wp.describe(username, key)
         title = info[0] if info else wp.label(username, key)
-        extra = wp.day_skill(username, d)
-        if extra:
-            title += f" + {wp.label(username, extra).replace('Practise: ', '')}"
-        then = wp.then_key(username, d)
-        if then:
-            title += f" then {wp.label(username, then).replace('Practise: ', '')}"
+        title = wp.day_title(username, d, short=True) or title   # every item and session planned that day
         steps = wp.walk_today(username, d)
         if steps:
             title += f" + {steps // 1000}k walk"
@@ -440,9 +435,7 @@ def _week_rows(username, pages, plan, live=True):
         if acted and d == today_i:
             wp.start(username, pages, key, d)
         elif acted:  # move that workout to today; today's (if any) takes its place
-            new = dict(plan)
-            new[str(d)], new[str(today_i)] = plan.get(str(today_i), wp.REST), key
-            wp.save(username, new)
+            wp.swap_days(username, d, today_i)
             st.toast(f"{title} moved to today", icon=":material/swap_vert:")
             st.rerun()
         elif opened:

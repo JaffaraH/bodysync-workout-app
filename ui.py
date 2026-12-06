@@ -80,6 +80,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] { border: none !important; borde
 /* "keep-" rows: picture + text + action stay side by side on a phone (Streamlit would stack them) */
 [class*="st-key-keep-"] [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; align-items: center; gap: .75rem; }
 [class*="st-key-keep-"] [data-testid="stColumn"] { min-width: 0 !important; width: auto !important; }
+[class*="st-key-keep-wps-"] [data-testid="stColumn"]:first-child { flex: 1 1 auto !important; }
 .st-key-keep-pb-top [data-testid="stColumn"]:last-child .stButton { margin-left: auto; width: fit-content; }
 /* Numbers save as you change them, so Streamlit's "Press Enter to apply" hint only confuses. */
 [data-testid="InputInstructions"] { display: none !important; }

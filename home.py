@@ -137,7 +137,7 @@ def plan_prompt(pages):
     st.write("")
 
 
-def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=None):
+def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=None, mark=None):
     d = week_plan.describe(username, key)
     if not d:
         return False
@@ -154,6 +154,8 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
     if primary and not key.startswith(("walk:", "sk:")):  # same options as every workout card on Home
         def light_start(light):
             st.session_state["t_light"] = light
+            if mark:
+                mark()
             week_plan.start(username, pages, key, day)
         _alt_row(username, pages, light_start)
     ui.tracklist(rows)
@@ -163,14 +165,27 @@ def _planned_hero(username, pages, key, kicker, button, bkey, primary=True, day=
         go = st.button(button, type="primary" if primary else "secondary", icon=":material/play_arrow:", key=bkey,
                        width="stretch")
     if go:
+        if mark:
+            mark()
         week_plan.start(username, pages, key, day)
     return True
 
 
 def _with_then(username, nxt):
-    """'Leg day then Incline walk' for the next planned day (nxt = (weekday, key))."""
-    then = week_plan.then_key(username, nxt[0])
-    return week_plan.label(username, nxt[1]) + (f" then {week_plan.label(username, then)}" if then else "")
+    """Everything planned on the next planned day (nxt = (weekday, key)): 'Lower body + Incline 30'."""
+    return week_plan.day_title(username, nxt[0], short=True) or week_plan.label(username, nxt[1])
+
+
+def _also_today(username, pages, items, idxs, mark, kick):
+    """The other things planned for today, each a row with its own Start."""
+    for i in idxs:
+        k = items[i][1]
+        info = week_plan.describe(username, k)
+        opened, acted = ui.tap_row(f"today{i}", info[1] if info else None, info[0] if info else week_plan.label(username, k),
+                                   info[2] if info else "", kicker=kick(i), action="Start")
+        if acted or opened:
+            mark(i)()
+            week_plan.start(username, pages, k, None)
 
 
 def planned_today(username, pages, wp, dots, trained_today):
@@ -179,18 +194,28 @@ def planned_today(username, pages, wp, dots, trained_today):
     key = wp.get(str(today_i))
     nxt = week_plan.next_planned(wp)
     when = lambda d: "tomorrow" if d == (today_i + 1) % 7 else week_plan.DAYS[d]
+    items = week_plan.day_items(username, today_i)          # [(Morning, key), (Afternoon, key)...]
+    iso = date.today().isoformat()
+    flag = lambda i: f"item_started_{iso}_{i}"
+    pending = [i for i in range(len(items)) if not st.session_state.get(flag(i))]
+
+    def mark(i):
+        return lambda: st.session_state.__setitem__(flag(i), True)
+
+    def kick(i):
+        return "Today" if len({w for w, _ in items}) < 2 else f"Today · {items[i][0]}"
+
     if key and not trained_today:
-        _planned_hero(username, pages, key, "Today",
-                      "Start practice" if key.startswith("sk:") else "Start walk" if key.startswith("walk:") else "Start",
-                      "home_plan_go", day=today_i)
+        first = pending[0] if pending else 0
+        k0 = items[first][1] if items else key
+        _planned_hero(username, pages, k0, kick(first),
+                      "Start practice" if k0.startswith("sk:") else "Start walk" if k0.startswith("walk:") else "Start",
+                      "home_plan_go", day=today_i, mark=mark(first))
+        _also_today(username, pages, items, [i for i in pending if i != first], mark, kick)
     elif trained_today:
-        then = week_plan.then_key(username, today_i)
-        flag = f"then_started_{date.today().isoformat()}"
-        if then and not st.session_state.get(flag):  # the second part of today's plan (leg day, then a walk)
-            st.markdown(f"**Next in today's plan: {week_plan.label(username, then).replace('Practise: ', '')}**")
-            if st.button("Start it", type="primary", icon=":material/play_arrow:", key="home_plan_then", width="stretch"):
-                st.session_state[flag] = True
-                week_plan.start(username, pages, then)
+        if pending and len(items) > 1:  # the other parts of today's plan (leg day, then an interval walk)
+            st.markdown("**Next in today's plan**")
+            _also_today(username, pages, items, pending, mark, kick)
         st.html('<p class="bs-week"><b>Done for today.</b> Rest and recovery are part of getting stronger.'
                 + (f" Next: {html.escape(_with_then(username, nxt))}, {when(nxt[0])}." if nxt else "") + "</p>")
     else:

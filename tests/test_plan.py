@@ -66,6 +66,67 @@ def test_then_options_put_walks_and_skills_first():
     assert plan.then_options([], "cur:x") == [] and "rest" not in plan.then_options(opts, "rest")
 
 
+def test_sessions_two_a_day():
+    """Morning: two skills. Afternoon: lower body + an interval walk. Saved, read back, cleaned, and old plans converted."""
+    store = {}
+    plan.session_data.settings = lambda u: store
+    plan.session_data.save_settings = lambda u, **kw: store.update(kw)
+    plan.options = lambda u: [("rest", "Rest"), ("sk:push", "Practise: Push-up"), ("sk:pull", "Practise: Pull-up"),
+                              ("day:lower", "Lower body"), ("iv:Incline 30", "Interval: Incline 30"), ("walk:brisk", "Brisk walk")]
+    by_day = {2: [{"when": "Afternoon", "items": ["day:lower", "iv:Incline 30"]},
+                  {"when": "Morning", "items": ["sk:push", "sk:pull", "sk:push", "rest", "gone:x"]}],
+              4: [{"when": "Sometime", "items": ["walk:brisk"]}], 5: [{"when": "Morning", "items": ["rest"]}], 6: "junk", 9: None}
+    plan.save_sessions("u", by_day)
+    got = plan.all_sessions("u")
+    assert list(got) == [2, 4]                                              # empty and junk days are gone
+    assert [s["when"] for s in got[2]] == ["Morning", "Afternoon"]          # in time-of-day order
+    assert got[2][0]["items"] == ["sk:push", "sk:pull", "sk:push"]          # rest and unknown dropped; repeats kept
+    assert got[4] == [{"when": "Anytime", "items": ["walk:brisk"]}]         # an unknown time becomes Anytime
+    assert plan.get("u") == {"2": "sk:push", "4": "walk:brisk"}             # older screens still see one thing per day
+    assert store["week_then"] == {} and store["week_skill"] == {}
+    assert plan.day_title("u", 2) == "Morning: Practise: Push-up + Practise: Pull-up + Practise: Push-up  ·  Afternoon: Lower body + Interval: Incline 30".replace("Practise: ", "")
+    assert plan.day_title("u", 4) == "Brisk walk" and plan.day_title("u", 0) == ""
+    assert plan.day_items("u", 2)[-1] == ("Afternoon", "iv:Incline 30")
+    # limits
+    plan.save_sessions("u", {0: [{"when": "Morning", "items": ["walk:brisk"] * 20}] * 9})
+    assert len(plan.sessions("u", 0)) == plan.MAX_SESSIONS and len(plan.sessions("u", 0)[0]["items"]) == plan.MAX_ITEMS
+    # an old one-item-per-day plan is read as sessions, and a removed item disappears
+    store.clear()
+    store.update(week_plan={"1": "day:lower", "3": "walk:brisk", "5": "gone:x"}, week_then={"1": "iv:Incline 30"},
+                 week_skill={"1": "sk:push"})
+    assert plan.sessions("u", 1) == [{"when": "Anytime", "items": ["day:lower", "iv:Incline 30", "sk:push"]}]
+    assert plan.get("u") == {"1": "day:lower", "3": "walk:brisk"}
+    store.clear()
+    assert plan.all_sessions("u") == {} and plan.get("u") == {}
+    store["week_sessions"] = "damaged"
+    assert plan.all_sessions("u") == {}
+
+
+def test_save_and_swap_keep_sessions():
+    store = {}
+    plan.session_data.settings = lambda u: store
+    plan.session_data.save_settings = lambda u, **kw: store.update(kw)
+    plan.options = lambda u: [("rest", "Rest"), ("sk:push", "P"), ("day:lower", "L"), ("iv:A", "A"), ("walk:brisk", "B")]
+    plan.save_sessions("u", {1: [{"when": "Morning", "items": ["sk:push"]}, {"when": "Evening", "items": ["day:lower", "iv:A"]}],
+                             3: [{"when": "Anytime", "items": ["walk:brisk"]}]})
+    plan.save("u", {"1": "walk:brisk", "3": "walk:brisk", "5": "day:lower"})   # a playlist put on Tuesday, Saturday new
+    got = plan.all_sessions("u")
+    assert got[1][0]["items"] == ["walk:brisk"] and got[1][1]["items"] == ["day:lower", "iv:A"]   # the evening session survived
+    assert got[5] == [{"when": "Anytime", "items": ["day:lower"]}] and list(got) == [1, 3, 5]
+    plan.swap_days("u", 1, 3)
+    got = plan.all_sessions("u")
+    assert len(got[3]) == 2 and got[1] == [{"when": "Anytime", "items": ["walk:brisk"]}]
+    plan.swap_days("u", 3, 6)                                                  # swap with an empty day moves it
+    got = plan.all_sessions("u")
+    assert 3 not in got and len(got[6]) == 2
+    d = {}
+    plan.replace_item(d, 2, "iv:A", (0, 0)); assert d == {2: [{"when": "Anytime", "items": ["iv:A"]}]}   # nothing there: added
+    plan.replace_item(d, 2, "sk:push", (0, 0)); assert d[2][0]["items"] == ["sk:push"]
+    plan.replace_item(d, 2, "walk:brisk", (5, 5)); assert d[2][0]["items"] == ["sk:push", "walk:brisk"]   # bad place: appended
+    assert plan.session_walk_minutes({1: [{"items": ["walk:brisk", "walk:incline", "sk:x"]}], 2: None, 3: "x"}) == 60
+    assert plan.session_walk_minutes(None) == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -88,9 +88,12 @@ def _go(step):
 
 def _to_planner(day=None, key=None):
     """Back to Plan my week, on its last step (Your week), with this day's choice updated if one was saved."""
-    if key:
-        st.session_state[f"wp_{day}"] = key
-        st.session_state.setdefault("wp_draft", {})[str(day)] = key
+    if key:  # the playlist just made takes the place of the item that was being edited
+        import plan as week_plan
+
+        at = st.session_state.pop("wp_editing", None)
+        draft = st.session_state.setdefault("wp_sess", {})
+        week_plan.replace_item(draft, day, key, at[1:] if at and at[0] == day else (0, 0))
     st.session_state.update(t_phase="plan", wp_step=3, lib_view=None, _pb_goto_plan=True)  # lifts_page switches
 
 

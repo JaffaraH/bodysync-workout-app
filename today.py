@@ -257,8 +257,7 @@ def plan_view(username, pages):
                 days = [[d[:3] for d in week_plan.DAYS].index(x) for x in st.session_state.get("wp_days_v") or []]
                 st.session_state["wp_goals_v"] = list(goals)
                 draft = week_plan.suggest(username, days, list(goals))
-                for d in range(7):
-                    st.session_state[f"wp_{d}"] = draft.get(str(d), week_plan.REST)
+                st.session_state["wp_sess"] = {int(d): week_plan.legacy_sessions(k) for d, k in draft.items()}
                 st.session_state["wp_step"] = 3
                 st.rerun()
 
@@ -268,58 +267,16 @@ def plan_view(username, pages):
         st.caption("Goals: " + ", ".join(week_plan.GOALS[g][0] for g in goals)
                    + ". Change any day, or open it to see and edit the workout.")
         if st.button("Clear", icon=":material/clear_all:", key="wp_restart", type="tertiary", help="Set every day to Rest"):
-            for d in range(7):
-                st.session_state[f"wp_{d}"] = week_plan.REST
+            st.session_state["wp_sess"] = {}
             st.rerun()
-        opts = week_plan.options(username)
-        labels = dict(opts)
-        for d in range(7):  # every day's choice lives in plain keys (wp_<d>, wp_then_<d>) so it survives while another day is open
-            k, tk = f"wp_{d}", f"wp_then_{d}"
-            if k not in st.session_state:  # an unsaved draft first (back from editing a day), else the saved week
-                st.session_state[k] = (st.session_state.get("wp_draft") or {}).get(str(d)) or \
-                    week_plan.get(username).get(str(d), week_plan.REST)
-            if st.session_state[k] not in labels:  # a playlist just made from this day
-                opts, labels = week_plan.options(username), dict(week_plan.options(username))
-            if tk not in st.session_state:
-                st.session_state[tk] = (st.session_state.get("wp_then_draft") or session_data.settings(username).get(
-                    "week_then") or {}).get(str(d))
-            if st.session_state[tk] not in labels or st.session_state[tk] == st.session_state[k] or \
-                    st.session_state[k] == week_plan.REST:
-                st.session_state[tk] = None
-        _week_strip(username, labels)
-        d = _picked_day()
-        name = week_plan.DAYS[d]
-        k, tk = f"wp_{d}", f"wp_then_{d}"
-        st.session_state[f"wpw_{d}"] = st.session_state[k]  # the open day's boxes always start from what is kept
-        st.session_state[f"wpt_{d}"] = st.session_state[tk]
-        st.selectbox(name, [o for o, _ in opts], format_func=lambda o: labels.get(o, "Rest"), key=f"wpw_{d}",
-                     on_change=_keep_day, args=(d,))
-        if st.session_state[k] != week_plan.REST:  # a second part for the same day: leg day, then a walk
-            st.selectbox(f"Then, on {name}", week_plan.then_options(opts, st.session_state[k]),
-                         format_func=lambda o: labels.get(o, "Nothing else"), key=f"wpt_{d}", index=None,
-                         placeholder="Then also: add a second part (a walk, a skill...)", label_visibility="collapsed",
-                         on_change=_keep_day, args=(d,))
-        got = week_plan.contents(username, st.session_state[k]) if st.session_state[k] != week_plan.REST else None
-        if got:  # plan it fully: see the moves, change them, keep it as your own version of this day
-            names, _, _ = got
-            c1, c2 = st.columns([3, 1.4], vertical_alignment="center")
-            c1.caption(", ".join(n.replace("Skill: ", "") for n in names[:4]) + ("..." if len(names) > 4 else ""))
-            if c2.button("See and edit", key=f"wp_edit_{d}", width="stretch"):
-                _edit_day(username, pages, d, st.session_state[k])
-        chosen = {str(d): st.session_state[f"wp_{d}"] for d in range(7)}
-        skills = week_plan._active_skills(username)
-        if skills:  # a skill practice on top of a workout day
-            lift_days = [d for d in range(7) if week_plan.contents(username, chosen[str(d)]) if chosen[str(d)] != week_plan.REST]
-            saved = session_data.settings(username).get("week_skill") or {}
-            sid = skills[0][0]
-            st.markdown(f"##### Add {skills[0][1]['title']} practice to a workout day")
-            st.caption("It runs after the workout, as one session (about 5 more minutes).")
-            if "wp_skilldays" not in st.session_state:
-                back = st.session_state.get("wp_skilldays_v")
-                st.session_state["wp_skilldays"] = [d for d in (back if back is not None else
-                                                                [d for d in lift_days if saved.get(str(d))]) if d in lift_days]
-            st.pills("Skill days", lift_days, selection_mode="multi", key="wp_skilldays", label_visibility="collapsed",
-                     format_func=lambda d: week_plan.DAYS[d][:3])
+        if "wp_sess" not in st.session_state:  # a fresh draft from what is saved (or kept while you edit a playlist)
+            st.session_state["wp_sess"] = {d: [dict(x, items=list(x["items"])) for x in v]
+                                           for d, v in week_plan.all_sessions(username).items()}
+        by_day = st.session_state["wp_sess"]
+        _week_strip(username, by_day)
+        _day_editor(username, pages, _picked_day(), by_day)
+        chosen = {str(d): v[0]["items"][0] for d, v in ((d, week_plan.clean_sessions(v, {k for k, _ in week_plan.options(username)}))
+                                                        for d, v in by_day.items()) if v}
         # walking habit: on top of whatever else a day holds (a workout, a skill practice, or rest)
         st.markdown("##### Walking habit")
         habit = week_plan.walk_habit(username) or {}
@@ -340,13 +297,15 @@ def plan_view(username, pages):
                 line = research.do(rid)
                 if line:
                     st.caption(line)
-        mins = week_plan.walk_minutes(chosen)
+        mins = week_plan.session_walk_minutes(by_day)
         if mins:
             st.caption(f"This week has about {mins} walking minutes. The guideline is 150 to 300; over 250 is where "
                        "studies saw clear weight loss.")
         n = sum(1 for v in chosen.values() if v != week_plan.REST)
         # "Go to Home" stays until you leave, unless you change a day again (then it's Save my week again)
-        unchanged = {k: v for k, v in chosen.items() if v != week_plan.REST} == week_plan.get(username)
+        valid_keys = {k for k, _ in week_plan.options(username)}
+        unchanged = {d: week_plan.clean_sessions(v, valid_keys) for d, v in by_day.items() if week_plan.clean_sessions(v, valid_keys)} \
+            == week_plan.all_sessions(username)
         just_saved = st.session_state.get("wp_saved", False) and unchanged
         if st.session_state.pop("wp_popup", False):
             _week_dialog(username, pages, chosen, n)
@@ -356,21 +315,13 @@ def plan_view(username, pages):
                     st.session_state.pop("wp_saved", None)
                     st.switch_page(pages["home"])
             elif st.button("Save my week", type="primary", icon=":material/check:", key="wp_save", width="stretch"):
-                week_plan.save(username, chosen)
-                week_plan.save_then(username, {d: st.session_state.get(f"wp_then_{d}") for d in range(7)
-                                               if chosen[str(d)] != week_plan.REST})
-                if skills:
-                    days = st.session_state.get("wp_skilldays") or []
-                    session_data.save_settings(username, week_skill={str(d): f"sk:{sid}" for d in days})
+                week_plan.save_sessions(username, by_day)
                 steps = st.session_state.get("wp_walk_steps", "Off")
                 session_data.save_settings(username, walk_habit=(
                     {"steps": int(steps.replace(",", "")), "days": sorted(st.session_state.get("wp_walk_days") or [])}
                     if steps != "Off" else None))
                 st.session_state.pop("wp_walk_v", None)
                 session_data.save_settings(username, plan_goal=list(goals), weekly_goal=max(1, n))
-                st.session_state.pop("wp_draft", None)
-                st.session_state.pop("wp_then_draft", None)
-                st.session_state.pop("wp_skilldays_v", None)
                 st.session_state["wp_saved"] = True
                 st.session_state["wp_popup"] = True
                 st.rerun()
@@ -400,31 +351,23 @@ def _picked_day():
     return d
 
 
-def _keep_day(d):
-    """A day's boxes changed: copy them into the kept choice (and drop a second part that no longer fits)."""
-    main = st.session_state.get(f"wpw_{d}") or week_plan.REST
-    then = st.session_state.get(f"wpt_{d}")
-    st.session_state[f"wp_{d}"] = main
-    st.session_state[f"wp_then_{d}"] = then if then and then != main and main != week_plan.REST else None
-
-
-def _week_strip(username, labels):
-    """The week at a glance: seven day cards with the workout's picture, then tap a day to change it."""
+def _week_strip(username, by_day):
+    """The week at a glance: seven day cards with the first item's picture (and a + when there is more), then tap a day."""
     import html as _h
     from datetime import date
 
     today_i = date.today().weekday()
+    valid = {k for k, _ in week_plan.options(username)}
     cards = []
     for d in range(7):
-        key = st.session_state[f"wp_{d}"]
-        then = st.session_state[f"wp_then_{d}"]
-        pic = week_plan.mini(username, key) if key != week_plan.REST else None
-        text = "Rest" if key == week_plan.REST else week_plan.label(username, key)
-        if then:
-            text += " + " + week_plan.label(username, then).replace("Practise: ", "")
-        img = f'<img src="{_h.escape(pic)}" alt="">' if pic else f'<span class="z">{"" if key != week_plan.REST else "&ndash;"}</span>'
-        cards.append(f'<div class="c{" t" if d == today_i else ""}{" r" if key == week_plan.REST else ""}">'
-                     f'<b>{week_plan.DAYS[d][:3]}{" +" if then else ""}</b>{img}<i>{_h.escape(text)}</i></div>')
+        found = week_plan.clean_sessions(by_day.get(d), valid)
+        first = found[0]["items"][0] if found else None
+        n_items = sum(len(x["items"]) for x in found)
+        pic = week_plan.mini(username, first) if first else None
+        text = week_plan.sessions_title(username, found, short=True) if found else "Rest"
+        img = f'<img src="{_h.escape(pic)}" alt="">' if pic else f'<span class="z">{"&ndash;" if not first else ""}</span>'
+        cards.append(f'<div class="c{" t" if d == today_i else ""}{" r" if not first else ""}">'
+                     f'<b>{week_plan.DAYS[d][:3]}{" +" if n_items > 1 else ""}</b>{img}<i>{_h.escape(text)}</i></div>')
     st.html("<style>.bs-ws{display:grid;grid-template-columns:repeat(7,1fr);gap:.3rem;margin:.2rem 0 .6rem}"
             ".bs-ws .c{text-align:center;font-size:.7rem;border-radius:12px;padding:.35rem .1rem;background:rgba(139,92,246,.1);"
             "min-width:0}.bs-ws .c.r{opacity:.55}.bs-ws .c.t b{color:var(--bs-accent-ink)}"
@@ -436,15 +379,99 @@ def _week_strip(username, labels):
              format_func=lambda d: week_plan.DAYS[d][:3], default=st.session_state.get("wp_sel", today_i))
 
 
-def _edit_day(username, pages, day, key):
+def _set_item(d, si, ii):
+    """A day's item box changed: copy it into the kept draft."""
+    by_day = st.session_state["wp_sess"]
+    v = st.session_state.get(f"wps_item_{d}_{si}_{ii}")
+    if v and si < len(by_day.get(d, [])) and ii < len(by_day[d][si]["items"]):
+        by_day[d][si]["items"][ii] = v
+
+
+def _set_when(d, si):
+    by_day = st.session_state["wp_sess"]
+    if si < len(by_day.get(d, [])):
+        by_day[d][si]["when"] = st.session_state.get(f"wps_when_{d}_{si}") or "Anytime"
+
+
+def _add_item(d, si):
+    by_day = st.session_state["wp_sess"]
+    v = st.session_state.get(f"wps_add_{d}_{si}")
+    st.session_state[f"wps_add_{d}_{si}"] = None
+    if v and si < len(by_day.get(d, [])) and len(by_day[d][si]["items"]) < week_plan.MAX_ITEMS:
+        by_day[d][si]["items"].append(v)
+
+
+def _drop_item(d, si, ii):
+    by_day = st.session_state["wp_sess"]
+    items = by_day[d][si]["items"]
+    if ii < len(items):
+        del items[ii]
+    if not items:  # an empty session is nothing: take it away
+        del by_day[d][si]
+
+
+def _add_session(d):
+    by_day = st.session_state["wp_sess"]
+    if len(by_day.setdefault(d, [])) < week_plan.MAX_SESSIONS:
+        taken = {s["when"] for s in by_day[d]}
+        by_day[d].append({"when": next((w for w in week_plan.WHENS if w not in taken), "Anytime"), "items": []})
+
+
+def _day_editor(username, pages, d, by_day):
+    """One day, in sessions: each session has a time of day and any number of items (a workout, a skill, an interval
+    walk...). 'Lower body + a 30-minute incline walk in the afternoon' is one session with two items."""
+    name = week_plan.DAYS[d]
+    opts = [(k, v) for k, v in week_plan.options(username) if k != week_plan.REST]
+    labels = dict(opts)
+    day = by_day.setdefault(d, [])
+    st.markdown(f"##### {name}")
+    if not day:
+        st.caption("Rest day. Add a workout, a skill practice or an interval walk, or leave it as rest.")
+    for si, sess in enumerate(day):
+        with st.container(border=True, key=f"wps_box_{d}_{si}"):
+            hold = st.container(key=f"keep-wps-top-{d}-{si}")
+            top, gone = hold.columns([3, 1], vertical_alignment="center")
+            st.session_state[f"wps_when_{d}_{si}"] = sess["when"]
+            top.segmented_control("When", week_plan.WHENS, key=f"wps_when_{d}_{si}", label_visibility="collapsed",
+                                  on_change=_set_when, args=(d, si))
+            if gone.button("Remove", key=f"wps_rm_{d}_{si}", type="tertiary", icon=":material/delete:"):
+                del day[si]
+                st.rerun()
+            for ii, key in enumerate(sess["items"]):
+                st.session_state[f"wps_item_{d}_{si}_{ii}"] = key if key in labels else None
+                c1, c2 = st.container(key=f"keep-wps-row-{d}-{si}-{ii}").columns([5, 1], vertical_alignment="center")
+                c1.selectbox("Item", [k for k, _ in opts], format_func=lambda o: labels.get(o, o), key=f"wps_item_{d}_{si}_{ii}",
+                             label_visibility="collapsed", on_change=_set_item, args=(d, si, ii))
+                c2.button("", key=f"wps_x_{d}_{si}_{ii}", icon=":material/close:", type="tertiary", help="Take this out",
+                          on_click=_drop_item, args=(d, si, ii))
+                got = week_plan.contents(username, key)
+                if got:  # see the moves, change them, keep it as your own version of this workout
+                    names, _, _ = got
+                    q1, q2 = st.columns([3, 1.4], vertical_alignment="center")
+                    q1.caption(", ".join(n.replace("Skill: ", "") for n in names[:4]) + ("..." if len(names) > 4 else ""))
+                    if q2.button("See and edit", key=f"wps_edit_{d}_{si}_{ii}", width="stretch"):
+                        _edit_day(username, pages, d, key, (si, ii))
+                elif key.startswith("iv:"):
+                    info = week_plan.describe(username, key)
+                    if info:
+                        st.caption(info[2])
+            if len(sess["items"]) < week_plan.MAX_ITEMS:
+                st.selectbox("Add", week_plan.then_options(opts, ""), format_func=lambda o: labels.get(o, o),
+                             key=f"wps_add_{d}_{si}", index=None, label_visibility="collapsed", on_change=_add_item, args=(d, si),
+                             placeholder="Add a workout, skill or interval walk..." if not sess["items"] else
+                             "Add another to this session (a walk, a skill...)")
+    if len(day) < week_plan.MAX_SESSIONS:
+        st.button("Add a session" if day else "Plan this day", key=f"wps_new_{d}", icon=":material/add:", on_click=_add_session,
+                  args=(d,), width="stretch", type="secondary" if day else "primary")
+
+
+def _edit_day(username, pages, day, key, at=(0, 0)):
     """Open this day's workout in the playlist editor (same screen as New playlist). Saving makes it your own
     playlist, puts it on this day, and comes back to the planner."""
     import playlist_builder
 
-    # widget values are forgotten while you're on another page: keep the unsaved week to come back to
-    st.session_state["wp_draft"] = {str(d): st.session_state.get(f"wp_{d}", week_plan.REST) for d in range(7)}
-    st.session_state["wp_skilldays_v"] = st.session_state.get("wp_skilldays")
-    st.session_state["wp_then_draft"] = {str(d): st.session_state.get(f"wp_then_{d}") for d in range(7)}
+    # the unsaved week (wp_sess) stays in the session; remember which item is being edited, to put the new playlist there
+    st.session_state["wp_editing"] = (day, at[0], at[1])
     steps = st.session_state.get("wp_walk_steps", "Off")
     st.session_state["wp_walk_v"] = {"steps": int(steps.replace(",", "")) if steps != "Off" else None,
                                      "days": st.session_state.get("wp_walk_days") or []}
