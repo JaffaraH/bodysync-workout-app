@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BodySync privacy policy</title><style>body{font:16px/1.6 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f}
+table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.4rem .6rem;text-align:left;vertical-align:top}a{color:#0b57d0}</style></head>
+<body><p><a href="index.html">&larr; BodySync home</a></p>
+<h1>BodySync privacy policy</h1>
+<p><em>Last updated: 12 December 2026.</em></p>
+<p>BodySync is a free, personal fitness tracker. This page says what information it uses, where that information goes, and how to remove it.</p>
+<p><strong>The short version.</strong> Your workouts are saved in a private, hidden folder in your own Google Drive. The people who run BodySync have no database and cannot read them. Nothing is sold, shared or used for ads.</p>
+<h2>What BodySync gets from Google</h2>
+<p>When you choose "Continue with Google", BodySync asks Google for four permissions:</p>
+<table><tr><th>Permission</th><th>What it is for</th></tr><tr><td>Sign you in (OpenID)</td><td>To know that you are you.</td></tr><tr><td>Your email address</td><td>Shown as "Signed in as ...", and to tell accounts apart inside the app.</td></tr><tr><td>Your name and profile</td><td>Your first name, used to greet you.</td></tr><tr><td>Access to BodySync's own app-data folder in your Google Drive</td><td>To save and load your workouts. This is a hidden folder that only BodySync can open. It does <strong>not</strong> let BodySync see, list or change any of your other Drive files or folders.</td></tr></table>
+<h2>What is stored, and where</h2>
+<ul><li><strong>What:</strong> your workouts, lifts, playlists, skills, weekly plan, settings, the meals you save, and any exercises you create (including their photos). It is kept as one small file named <code>bodysync.json</code>.</li></ul>
+<ul><li><strong>Where:</strong> in the hidden app-data folder of <strong>your</strong> Google Drive. It does not appear among your Drive files and cannot be shared. You can read it only by signing in to BodySync.</li></ul>
+<ul><li><strong>Not on our side:</strong> the BodySync server keeps no copy. Your name and email are not written to any database or file by BodySync. Your Google access token is held only in your browser's sign-in cookie and in the running page session, and it is not saved by BodySync.</li></ul>
+<ul><li><strong>Hosting:</strong> the app runs on Streamlit Community Cloud, which handles your requests while you use the app (as any web host does) but is not given a copy of your workouts to keep.</li></ul>
+<ul><li><strong>On your own computer</strong> (the version with no sign-in), everything stays in a file on that computer.</li></ul>
+<h2>How the Google data is used and shared</h2>
+<ul><li>Used only to provide the features you see: signing you in, showing your name, and saving and loading your workouts.</li></ul>
+<ul><li><strong>Not</strong> sold, <strong>not</strong> shared with anyone, <strong>not</strong> used for advertising, and <strong>not</strong> used to build profiles, to train AI or machine-learning models, or for anything unrelated to BodySync's own features.</li></ul>
+<ul><li>No human at BodySync reads your data. Our use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</li></ul>
+<h2>Optional features that send text elsewhere</h2>
+<p>Only if you use them:</p>
+<ul><li><strong>FitBuddy, weekly plans and meal ideas (AI).</strong> What you type, and a photo if you add one, is sent to Google's Gemini service to get an answer. Plan and meal requests also include the short profile you saved in BodySync: age, weight, height, fitness level and any health conditions you wrote down. Your name, your email address and your workout history are not sent. On Gemini's free tier, Google may use what is sent to improve its products, so leave out anything you want kept private (you can leave the health-conditions box empty). If you paste your own Gemini key, it stays in your browser session and is not saved. BodySync does not use any Google account data to train AI models.</li></ul>
+<ul><li><strong>Fun GIFs, if turned on.</strong> Your browser loads GIF images from GIPHY.</li></ul>
+<ul><li><strong>Recipe search, if the app owner turned it on.</strong> Your search text is sent to Edamam.</li></ul>
+<h2>How long it is kept, and how to delete it</h2>
+<ul><li>Your data stays in your Drive until you remove it. BodySync never deletes it behind your back and keeps nothing after you leave.</li></ul>
+<ul><li><strong>Delete everything:</strong> in Google Drive go to Settings &gt; Manage apps &gt; BodySync &gt; Delete hidden app data.</li></ul>
+<ul><li><strong>Stop BodySync's access:</strong> open <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, choose BodySync, and remove access. The app will then ask you to sign in again.</li></ul>
+<ul><li>Inside the app, signing out ends the session in that browser.</li></ul>
+<h2>Protection</h2>
+<p>Everything between your browser, BodySync and Google travels over encrypted connections (HTTPS). Sign-in is handled by Google, so BodySync never sees or stores your Google password.</p>
+<h2>Children</h2>
+<p>BodySync is not aimed at children under 13.</p>
+<h2>Changes</h2>
+<p>If this policy changes, the date at the top changes. The latest version is always the one in the BodySync code repository.</p>
+<h2>Contact</h2>
+<p>Questions or deletion requests: open an issue at <a href="https://github.com/JaffaraH/bodysync-workout-app/issues">https://github.com/JaffaraH/bodysync-workout-app/issues</a>.</p>
+</body></html>

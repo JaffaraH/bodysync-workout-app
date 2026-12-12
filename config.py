@@ -75,6 +75,11 @@ BQ_DATASET = _env("BQ_DATASET", default="bodysyncusers")
 # One free key for the whole app from https://developers.giphy.com/ (kept on the server, never in the browser).
 GIPHY_API_KEY = _env("GIPHY_API_KEY")
 
+# --- Public links (shown on the sign-in screen and the You page; Google wants them in the app) ------------------
+# Defaults point at this project's GitHub. A fork or a custom domain can set PRIVACY_URL / CONTACT_URL in secrets.
+PRIVACY_URL = _env("PRIVACY_URL", default="https://github.com/JaffaraH/bodysync-workout-app/blob/main/PRIVACY.md")
+CONTACT_URL = _env("CONTACT_URL", default="https://github.com/JaffaraH/bodysync-workout-app/issues")
+
 # --- Local storage ----------------------------------------------------------
 DATA_DIR = Path(os.getenv("BODYSYNC_DATA_DIR", BASE_DIR / "data"))
 DB_PATH = Path(os.getenv("BODYSYNC_DB_PATH", DATA_DIR / "bodysync.db"))

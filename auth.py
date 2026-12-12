@@ -276,8 +276,11 @@ def landing(login):
             st.html(PHONE_PIC)
             with st.container(key="signin"):
                 st.button("Continue with Google", on_click=login, key="signin_btn", width="stretch")
-            st.html('<p class="sp-note">Your workouts are saved to your own Google account. Only you can see them, '
-                    "when you're signed in. Not us, and not anyone with a link. You can delete them any time.</p>")
+            st.html('<p class="sp-note">Google will ask if BodySync may keep its own hidden folder in your Google Drive. '
+                    "That is where your workouts are saved. BodySync can't see your other files. Only you can read "
+                    "your workouts, when you're signed in. Not us, and not anyone with a link. You can delete them any time. "
+                    f'<a href="{config.PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a> &middot; '
+                    f'<a href="{config.CONTACT_URL}" target="_blank" rel="noopener">Contact</a></p>')
             with st.container(key="sp-privacy"):
                 if st.button("How your data is kept", key="sp_privacy", type="tertiary"):
                     _privacy()

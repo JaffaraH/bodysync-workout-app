@@ -2,6 +2,7 @@
 import streamlit as st
 
 import auth
+import config
 import session_data
 import ui
 from exercise_data import credits_text
@@ -141,6 +142,7 @@ def profile_page(username, pages):
     else:
         st.caption("Saved on this device. No account needed.")
     st.subheader("About", anchor=False)
+    st.caption(f"[Privacy policy]({config.PRIVACY_URL}) · [Contact and deletion requests]({config.CONTACT_URL})")
     st.caption(
         "Exercise photos: the public-domain [Free Exercise DB](https://github.com/yuhonas/free-exercise-db). "
         "Celebration flame: [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, "
